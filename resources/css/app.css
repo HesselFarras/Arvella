@@ -1,0 +1,20 @@
+@import 'tailwindcss';
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@theme { --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; --font-serif: 'Libre Caslon Text', Georgia, serif; }
+html { scroll-behavior: smooth; }
+body { font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; background: #fcf9f3; color: #241e1a; }
+::selection { background: #ffdbd0; color: #390c00; }
+a, button { transition: color .2s, background-color .2s, border-color .2s, transform .2s, opacity .2s; }
+h1, h2, h3, h4 { font-family: 'Libre Caslon Text', Georgia, serif; font-weight: 400 !important; letter-spacing: -.02em; }
+:where([class*="bg-[#f5f7f2]"], [class*="bg-[#dce8d3]"], [class*="bg-lime-200"], [class*="bg-lime-100"]) { background-color: #fcf9f3 !important; }
+:where([class*="bg-white"]) { background-color: #fffdf9 !important; }
+:where([class*="bg-[#101b17]"], [class*="bg-emerald-600"]) { background-color: #8c3b1e !important; }
+:where([class*="text-[#101b17]"], [class*="text-emerald-900"], [class*="text-emerald-950"]) { color: #241e1a !important; }
+:where([class*="text-white"]) { color: #fffdf9 !important; }
+:where([class*="text-lime-200"], [class*="text-emerald-600"]) { color: #8c3b1e !important; }
+:where([class*="border-slate"], [class*="border-lime"], [class*="border-emerald"]) { border-color: #e3d8c8 !important; }
+:where([class*="rounded-3xl"], [class*="rounded-[2rem]"], [class*="rounded-[2.25rem]"]) { border-radius: .5rem !important; }
+:where([class*="shadow"]) { --tw-shadow-color: rgba(45, 32, 22, .10) !important; }
+.photo-editorial { background: #fffdf9; border: 1px solid #e3d8c8; box-shadow: 0 2px 8px rgba(36,30,26,.05); }
+.photo-editorial img { border: 1px solid #c28b38; }

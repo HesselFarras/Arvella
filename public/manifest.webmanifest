@@ -1,0 +1,10 @@
+{
+  "name": "Arvella - Make moments meet",
+  "short_name": "Arvella",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fcf9f3",
+  "theme_color": "#8c3b1e",
+  "description": "Photobooth interaktif dan matchmaking real-time untuk event.",
+  "icons": []
+}
