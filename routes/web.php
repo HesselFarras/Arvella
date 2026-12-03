@@ -1,39 +1,82 @@
 <?php
 
 use App\Http\Controllers\ApiController;
+use App\Http\Controllers\AuthController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
+$ownedEvent = function (string $eventCode) {
+    $event = DB::table('events')->where('event_code', $eventCode)->firstOrFail();
+    abort_unless($event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+    return $event;
+};
+
 Route::get('/', fn () => view('welcome'));
-Route::get('/health', fn () => response()->json(['status' => 'ok', 'app' => config('app.name'), 'database' => DB::connection()->getDatabaseName()]));
+Route::get('/health', fn () => response()->json(['status' => 'ok', 'app' => config('app.name')]));
+Route::get('/login', [AuthController::class, 'create'])->name('login');
+Route::post('/login', [AuthController::class, 'store']);
+Route::post('/logout', [AuthController::class, 'destroy'])->middleware('auth');
 Route::get('/start', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
+Route::get('/booth', fn () => view('access', ['eventCode' => null, 'standalone' => true, 'offline' => true]));
 Route::get('/capture', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/result', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/print', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth/capture', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
+Route::get('/duo/{token}', fn (string $token) => view('duo', ['token' => $token]));
 Route::get('/event/{eventCode}', fn (string $eventCode) => view('access', ['eventCode' => $eventCode, 'standalone' => false]));
 Route::get('/event/{eventCode}/capture', fn (string $eventCode) => view('guest', ['eventCode' => $eventCode, 'standalone' => false]));
-Route::get('/dashboard/{eventCode}', fn (string $eventCode) => view('dashboard', ['eventCode' => $eventCode]));
-Route::get('/dashboard/{eventCode}/{page}', fn (string $eventCode, string $page) => view('dashboard', ['eventCode' => $eventCode, 'page' => $page]))->whereIn('page', ['overview', 'settings', 'booths', 'tags', 'frames', 'radar', 'analytics']);
+Route::middleware('auth')->group(function () use ($ownedEvent) {
+    Route::get('/organizer', fn () => view('organizer'));
+    Route::get('/operator', function () {
+        abort_unless(in_array(auth()->user()->role, ['admin', 'operator'], true), 403, 'Akses operator ditolak.');
+        return view('operator');
+    });
+    Route::get('/reports', function () {
+        abort_unless(in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+        return view('reports');
+    });
+    Route::get('/dashboard/{eventCode}', function (string $eventCode) use ($ownedEvent) {
+        $ownedEvent($eventCode);
+        return view('dashboard', ['eventCode' => $eventCode]);
+    });
+    Route::get('/dashboard/{eventCode}/{page}', function (string $eventCode, string $page) use ($ownedEvent) {
+        $ownedEvent($eventCode);
+        return view('dashboard', ['eventCode' => $eventCode, 'page' => $page]);
+    })->whereIn('page', ['overview', 'settings', 'booths', 'tags', 'frames', 'radar', 'analytics']);
+});
 Route::get('/privacy', fn () => view('privacy'));
 Route::get('/terms', fn () => view('terms'));
 Route::get('/how-it-works', fn () => view('how-it-works'));
 Route::get('/for-organizers', fn () => view('for-organizers'));
 Route::prefix('api')->middleware('throttle:60,1')->group(function () {
+    Route::post('/duo/rooms', [ApiController::class, 'createDuoRoom']);
+    Route::post('/duo/{token}/signal', [ApiController::class, 'duoSignal']);
+    Route::get('/duo/{token}/state', [ApiController::class, 'duoState']);
+    Route::post('/duo/{token}/report', [ApiController::class, 'reportDuo']);
+    Route::delete('/duo/{token}', [ApiController::class, 'leaveDuo']);
     Route::get('/events/default', [ApiController::class, 'defaultEvent']);
     Route::get('/events/resolve/{eventCode}', [ApiController::class, 'bootstrap']);
+    Route::get('/frames/{id}', [ApiController::class, 'frame']);
     Route::get('/events/{eventCode}', [ApiController::class, 'bootstrap']);
     Route::post('/events/{eventCode}/sessions', [ApiController::class, 'session']);
     Route::post('/sessions/{sessionId}/photo', [ApiController::class, 'photo']);
+    Route::get('/sessions/{sessionId}/photo', [ApiController::class, 'showPhoto'])->name('sessions.photo')->middleware('signed');
     Route::delete('/sessions/{sessionId}', [ApiController::class, 'destroySession']);
     Route::post('/sessions/{sessionId}/interests', [ApiController::class, 'interests']);
     Route::post('/sessions/{sessionId}/print', [ApiController::class, 'print']);
-    Route::get('/events/{eventCode}/metrics', [ApiController::class, 'metrics']);
-    Route::put('/events/{eventCode}', [ApiController::class, 'updateEvent']);
-    Route::get('/events/{eventCode}/booths', [ApiController::class, 'booths']);
-    Route::post('/events/{eventCode}/booths', [ApiController::class, 'storeBooth']);
-    Route::post('/events/{eventCode}/tags', [ApiController::class, 'storeTag']);
-    Route::delete('/events/{eventCode}/tags/{id}', [ApiController::class, 'destroyTag']);
-    Route::post('/events/{eventCode}/frame', [ApiController::class, 'storeFrame']);
+    Route::get('/events/{eventCode}/metrics', [ApiController::class, 'metrics'])->middleware('auth');
+    Route::get('/events/{eventCode}/print-queue', [ApiController::class, 'printQueue'])->middleware('auth');
+    Route::post('/print-jobs/{id}/claim', [ApiController::class, 'claimPrintJob'])->middleware('auth');
+    Route::post('/print-jobs/{id}/done', [ApiController::class, 'completePrintJob'])->middleware('auth');
+    Route::post('/print-jobs/{id}/failed', [ApiController::class, 'failPrintJob'])->middleware('auth');
+    Route::post('/events', [ApiController::class, 'createEvent'])->middleware('auth');
+    Route::put('/events/{eventCode}', [ApiController::class, 'updateEvent'])->middleware('auth');
+    Route::get('/reports', [ApiController::class, 'reports'])->middleware('auth');
+    Route::get('/events/{eventCode}/qr', [ApiController::class, 'qr'])->middleware('auth');
+    Route::get('/events/{eventCode}/booths', [ApiController::class, 'booths'])->middleware('auth');
+    Route::post('/events/{eventCode}/booths', [ApiController::class, 'storeBooth'])->middleware('auth');
+    Route::post('/events/{eventCode}/tags', [ApiController::class, 'storeTag'])->middleware('auth');
+    Route::delete('/events/{eventCode}/tags/{id}', [ApiController::class, 'destroyTag'])->middleware('auth');
+    Route::post('/events/{eventCode}/frame', [ApiController::class, 'storeFrame'])->middleware('auth');
 });

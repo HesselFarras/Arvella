@@ -13,11 +13,12 @@ class PurgeExpiredGuestData extends Command
 
     public function handle(): int
     {
+        DB::table('duo_rooms')->where('expires_at', '<', now())->delete();
         $sessions = DB::table('guest_sessions')->whereNotNull('expires_at')->where('expires_at', '<', now())->get();
         foreach ($sessions as $guest) {
             if ($guest->photo_url) {
                 $path = parse_url($guest->photo_url, PHP_URL_PATH);
-                Storage::disk('public')->delete(ltrim(str_replace('/storage/', '', $path), '/'));
+                Storage::disk('local')->delete('photos/' . basename($path));
             }
             DB::table('guest_sessions')->where('id', $guest->id)->delete();
         }

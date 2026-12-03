@@ -3,23 +3,21 @@
 namespace Database\Seeders;
 
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
+        User::updateOrCreate(['email' => 'organizer@example.com'], [
+            'name' => 'Arvella Organizer',
+            'password' => 'password',
+            'role' => 'organizer',
+        ]);
+        User::updateOrCreate(['email' => 'operator@example.com'], [
+            'name' => 'Arvella Print Operator',
+            'password' => 'password',
+            'role' => 'operator',
         ]);
     }
 }

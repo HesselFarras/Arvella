@@ -6,15 +6,61 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 class ApiController extends Controller
 {
+    public function createDuoRoom(Request $request): JsonResponse
+    {
+        $data = $request->validate(['name' => ['nullable', 'string', 'max:40']]);
+        $token = Str::random(48);
+        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['token' => $token, 'url' => url('/duo/' . $token)], 201);
+    }
+
+    public function duoSignal(Request $request, string $token): JsonResponse
+    {
+        $data = $request->validate(['role' => ['required', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40']]);
+        $origin = $request->header('Origin');
+        abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
+        $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
+        $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal'; $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
+        DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode($data['signal']), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
+        return response()->json(['ok' => true]);
+    }
+
+    public function duoState(string $token): JsonResponse
+    {
+        $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
+        return response()->json(['host_name' => $room->host_name, 'guest_name' => $room->guest_name, 'host_signal' => $room->host_signal ? json_decode($room->host_signal, true) : null, 'guest_signal' => $room->guest_signal ? json_decode($room->guest_signal, true) : null]);
+    }
+
+    public function reportDuo(Request $request, string $token): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:500'], 'reporter_name' => ['nullable', 'string', 'max:40']]);
+        DB::table('duo_reports')->insert(['room_token' => $token, 'reason' => $data['reason'], 'reporter_name' => $data['reporter_name'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['reported' => true], 201);
+    }
+
+    public function leaveDuo(string $token): JsonResponse
+    {
+        DB::table('duo_rooms')->where('token', $token)->delete();
+        return response()->json(['left' => true]);
+    }
+
     public function defaultEvent(): JsonResponse
     {
         $event = DB::table('events')->where('status', 'live')->where(function ($query) { $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()); })->where(function ($query) { $query->whereNull('ends_at')->orWhere('ends_at', '>=', now()); })->orderByDesc('created_at')->first();
         if (! $event) return $this->bootstrap('demo');
-        return response()->json(['event' => $event, 'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get()]);
+        return response()->json(['event' => $event, 'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get(), 'frames' => DB::table('event_frames')->where('event_id', $event->id)->where('is_active', true)->get()]);
+    }
+
+    public function frame(string $id)
+    {
+        $frame = DB::table('event_frames')->where('id', $id)->where('is_active', true)->firstOrFail();
+        abort_unless(Storage::disk('local')->exists($frame->storage_path), 404, 'Frame tidak ditemukan.');
+        return response()->file(Storage::disk('local')->path($frame->storage_path), ['Cache-Control' => 'private, max-age=300']);
     }
 
     public function bootstrap(string $code): JsonResponse
@@ -28,33 +74,56 @@ class ApiController extends Controller
             $event = DB::table('events')->find($id);
         }
         abort_unless($event, 404, 'Event tidak ditemukan.');
-        return response()->json(['event' => $event, 'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get()]);
+        return response()->json(['event' => $event, 'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get(), 'frames' => DB::table('event_frames')->where('event_id', $event->id)->where('is_active', true)->get()]);
     }
 
     public function session(Request $request, string $code): JsonResponse
     {
         $event = DB::table('events')->where('event_code', $code)->where('status', 'live')->firstOrFail();
         $id = (string) Str::uuid();
-        DB::table('guest_sessions')->insert(['id' => $id, 'event_id' => $event->id, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $request->boolean('consent_retention'), 'expires_at' => $event->ends_at, 'created_at' => now(), 'updated_at' => now()]);
-        return response()->json(['session_id' => $id, 'event' => $event]);
+        $token = Str::random(64);
+        DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $request->boolean('consent_retention'), 'expires_at' => $event->ends_at, 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['session_id' => $id, 'session_token' => $token, 'event' => $event]);
     }
 
     public function photo(Request $request, string $id): JsonResponse
     {
-        $request->validate(['photo' => ['required', 'image', 'max:5120']]);
-        DB::table('guest_sessions')->where('id', $id)->firstOrFail();
-        $path = $request->file('photo')->store('photos', 'public');
-        $url = Storage::disk('public')->url($path);
-        DB::table('guest_sessions')->where('id', $id)->update(['photo_url' => $url, 'updated_at' => now()]);
+        $guest = $this->sessionOwner($request, $id);
+        $request->validate(['photo' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120']]);
+        abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Sesi sudah kedaluwarsa.');
+        abort_if($guest->photo_attempts >= 5, 429, 'Batas upload foto sesi tercapai.');
+
+        $file = $request->file('photo');
+        $hash = hash_file('sha256', $file->getRealPath());
+        $path = $file->storeAs('photos', $id . '-' . $hash . '.' . $file->extension(), 'local');
+        if ($request->header('X-Frame-Id')) DB::table('event_frames')->where('id', $request->header('X-Frame-Id'))->where('event_id', $guest->event_id)->increment('usage_count');
+        $url = URL::temporarySignedRoute('sessions.photo', now()->addMinutes(30), ['sessionId' => $id]);
+        DB::table('guest_sessions')->where('id', $id)->update([
+            'photo_url' => $url,
+            'photo_attempts' => $guest->photo_attempts + 1,
+            'photo_uploaded_at' => now(),
+            'photo_sha256' => $hash,
+            'updated_at' => now(),
+        ]);
         return response()->json(['photo_url' => $url]);
     }
 
-    public function destroySession(string $id): JsonResponse
+    public function showPhoto(string $id)
     {
         $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail();
+        abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Foto sudah kedaluwarsa.');
+        abort_if(! $guest->photo_url, 404, 'Foto tidak ditemukan.');
+        $path = 'photos/' . basename(parse_url($guest->photo_url, PHP_URL_PATH));
+        abort_unless(Storage::disk('local')->exists($path), 404, 'Foto tidak ditemukan.');
+        return response()->file(Storage::disk('local')->path($path), ['Cache-Control' => 'private, max-age=300']);
+    }
+
+    public function destroySession(Request $request, string $id): JsonResponse
+    {
+        $guest = $this->sessionOwner($request, $id);
         if ($guest->photo_url) {
             $path = parse_url($guest->photo_url, PHP_URL_PATH);
-            Storage::disk('public')->delete(ltrim(str_replace('/storage/', '', $path), '/'));
+            Storage::disk('local')->delete('photos/' . basename($path));
         }
         DB::table('guest_sessions')->where('id', $id)->delete();
         return response()->json(['deleted' => true]);
@@ -63,52 +132,91 @@ class ApiController extends Controller
     public function interests(Request $request, string $id): JsonResponse
     {
         $data = $request->validate(['tag_ids' => ['required', 'array', 'min:1', 'max:3'], 'tag_ids.*' => ['integer']]);
-        $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail();
+        $guest = $this->sessionOwner($request, $id);
         $valid = DB::table('interest_tags')->where('event_id', $guest->event_id)->whereIn('id', $data['tag_ids'])->pluck('id');
         abort_if($valid->count() !== count($data['tag_ids']), 422, 'Tag tidak valid.');
         DB::table('guest_interests')->where('guest_id', $id)->delete();
         DB::table('guest_interests')->insert($valid->map(fn ($tag) => ['guest_id' => $id, 'tag_id' => $tag])->all());
-        return response()->json(['match' => $this->match($id)]);
+        $matches = $this->matches($id);
+        return response()->json(['match' => $matches[0] ?? null, 'matches' => $matches, 'pioneer' => $matches === []]);
     }
 
-    private function match(string $id): ?array
+    private function matches(string $id): array
     {
-        $guest = DB::table('guest_sessions')->find($id); $mine = DB::table('guest_interests')->where('guest_id', $id)->pluck('tag_id');
-        $used = DB::table('match_logs')->where('guest_a', $id)->orWhere('guest_b', $id)->get()->flatMap(fn ($row) => [$row->guest_a, $row->guest_b]);
-        foreach (DB::table('guest_sessions')->where('event_id', $guest->event_id)->where('id', '!=', $id)->whereNotIn('id', $used)->get() as $candidate) {
-            $other = DB::table('guest_interests')->where('guest_id', $candidate->id)->pluck('tag_id'); $shared = $mine->intersect($other);
+        $guest = DB::table('guest_sessions')->find($id);
+        $mine = DB::table('guest_interests')->where('guest_id', $id)->pluck('tag_id');
+        $cutoff = now()->subHours(2);
+        $candidates = DB::table('guest_sessions')->where('event_id', $guest->event_id)
+            ->where('id', '!=', $id)->where('consent_public_display', true)
+            ->where('created_at', '>=', $cutoff)->where('expires_at', '>=', now())->get();
+        $results = [];
+        foreach ($candidates as $candidate) {
+            $other = DB::table('guest_interests')->where('guest_id', $candidate->id)->pluck('tag_id');
+            $shared = $mine->intersect($other);
             if ($shared->isEmpty()) continue;
+            $union = $mine->merge($other)->unique()->count();
             $a = min($id, $candidate->id); $b = max($id, $candidate->id);
-            DB::table('match_logs')->insert(['id' => (string) Str::uuid(), 'event_id' => $guest->event_id, 'guest_a' => $a, 'guest_b' => $b, 'shared_tag_count' => $shared->count(), 'matched_at' => now()]);
-            return ['guest_id' => $candidate->id, 'shared_tag_count' => $shared->count(), 'score' => round($shared->count() / $mine->merge($other)->unique()->count(), 2)];
+            $exists = DB::table('match_logs')->where('event_id', $guest->event_id)->where('guest_a', $a)->where('guest_b', $b)->exists();
+            if (! $exists) DB::table('match_logs')->insert(['id' => (string) Str::uuid(), 'event_id' => $guest->event_id, 'guest_a' => $a, 'guest_b' => $b, 'shared_tag_count' => $shared->count(), 'matched_at' => now()]);
+            $results[] = ['guest_id' => $candidate->id, 'shared_tag_count' => $shared->count(), 'score' => round($shared->count() / $union, 2)];
         }
-        return null;
+        usort($results, fn (array $a, array $b) => [$b['shared_tag_count'], $b['score']] <=> [$a['shared_tag_count'], $a['score']]);
+        return array_slice($results, 0, 3);
     }
 
     public function print(Request $request, string $id): JsonResponse
     {
-        $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail(); $event = DB::table('events')->find($guest->event_id);
+        $guest = $this->sessionOwner($request, $id); $event = DB::table('events')->find($guest->event_id);
+        abort_if(! $guest->photo_url, 422, 'Ambil foto terlebih dahulu.');
+        $key = $request->header('Idempotency-Key');
+        if ($key && ($existing = DB::table('print_jobs')->where('idempotency_key', $key)->first())) return response()->json(['job_id' => $existing->id, 'status' => $existing->status, 'fallback' => ! $request->boolean('bluetooth_supported')]);
         abort_if(DB::table('print_jobs')->where('guest_id', $id)->whereIn('status', ['queued', 'printing', 'done'])->count() >= $event->print_limit_per_guest, 422, 'Batas cetak sesi tercapai.');
-        $job = (string) Str::uuid(); DB::table('print_jobs')->insert(['id' => $job, 'event_id' => $event->id, 'guest_id' => $id, 'status' => 'queued', 'created_at' => now(), 'updated_at' => now()]);
+        $job = (string) Str::uuid(); DB::table('print_jobs')->insert(['id' => $job, 'event_id' => $event->id, 'guest_id' => $id, 'idempotency_key' => $key, 'status' => 'queued', 'created_at' => now(), 'updated_at' => now()]);
         return response()->json(['job_id' => $job, 'status' => 'queued', 'fallback' => ! $request->boolean('bluetooth_supported')]);
+    }
+
+    public function createEvent(Request $request): JsonResponse
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'event_code' => ['required', 'alpha_dash', 'min:3', 'max:40', 'unique:events,event_code']]);
+        $data['event_code'] = strtolower($data['event_code']);
+        $org = (string) Str::uuid();
+        DB::table('organizations')->insert(['id' => $org, 'name' => auth()->user()->name, 'created_at' => now(), 'updated_at' => now()]);
+        $id = (string) Str::uuid();
+        DB::table('events')->insert(['id' => $id, 'org_id' => $org, 'owner_id' => auth()->id(), 'name' => $data['name'], 'event_code' => strtolower($data['event_code']), 'status' => 'draft', 'retention_days' => 7, 'print_limit_per_guest' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['event_code' => strtolower($data['event_code']), 'id' => $id], 201);
     }
 
     public function updateEvent(Request $request, string $code): JsonResponse
     {
+        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        abort_unless(auth()->check() && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengubah event ini.');
         $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'status' => ['required', 'in:draft,live,ended,archived'], 'print_limit_per_guest' => ['required', 'integer', 'min:1', 'max:10'], 'retention_days' => ['required', 'integer', 'min:1', 'max:365']]);
-        DB::table('events')->where('event_code', $code)->update([...$data, 'updated_at' => now()]);
+        DB::table('events')->where('id', $event->id)->update([...$data, 'updated_at' => now()]);
         return response()->json(['updated' => true]);
+    }
+
+    public function reports(): JsonResponse
+    {
+        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+        return response()->json(DB::table('duo_reports')->latest()->limit(100)->get());
+    }
+
+    public function qr(string $code): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+        $url = url('/event/' . $event->event_code);
+        return response()->json(['event_code' => $event->event_code, 'url' => $url, 'qr_url' => 'https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=' . urlencode($url)]);
     }
 
     public function booths(string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = $this->ownedEvent($code);
         return response()->json(DB::table('booths')->where('event_id', $event->id)->orderBy('name')->get());
     }
 
     public function storeBooth(Request $request, string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = $this->ownedEvent($code);
         $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
         $id = (string) Str::uuid(); $qr = Str::lower(Str::random(8));
         DB::table('booths')->insert(['id' => $id, 'event_id' => $event->id, 'name' => $data['name'], 'qr_code' => $qr, 'created_at' => now(), 'updated_at' => now()]);
@@ -117,7 +225,7 @@ class ApiController extends Controller
 
     public function storeTag(Request $request, string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = $this->ownedEvent($code);
         abort_if(DB::table('interest_tags')->where('event_id', $event->id)->count() >= 20, 422, 'Maksimal 20 tag.');
         $data = $request->validate(['tag_name' => ['required', 'string', 'max:40']]);
         DB::table('interest_tags')->insert(['event_id' => $event->id, 'tag_name' => $data['tag_name']]);
@@ -126,23 +234,86 @@ class ApiController extends Controller
 
     public function destroyTag(string $code, int $id): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = $this->ownedEvent($code);
         DB::table('interest_tags')->where('event_id', $event->id)->where('id', $id)->delete();
         return response()->json(['deleted' => true]);
     }
 
     public function storeFrame(Request $request, string $code): JsonResponse
     {
+        $event = $this->ownedEvent($code);
         $request->validate(['frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
-        $path = $request->file('frame')->store('frames', 'public');
-        $url = Storage::disk('public')->url($path);
-        DB::table('events')->where('event_code', $code)->update(['frame_url' => $url, 'updated_at' => now()]);
-        return response()->json(['frame_url' => $url]);
+        $event = $this->ownedEvent($code);
+        $data = $request->validate(['name' => ['nullable', 'string', 'max:80'], 'sponsor_name' => ['nullable', 'string', 'max:100'], 'frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
+        $path = $request->file('frame')->store('frames', 'local');
+        $id = (string) Str::uuid();
+        DB::table('event_frames')->insert(['id' => $id, 'event_id' => $event->id, 'name' => $data['name'] ?? 'Frame ' . now()->format('Y-m-d'), 'sponsor_name' => $data['sponsor_name'] ?? null, 'storage_path' => $path, 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['id' => $id, 'created' => true], 201);
+    }
+
+    private function sessionOwner(Request $request, string $id): object
+    {
+        $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail();
+        $token = $request->header('X-Session-Token');
+        abort_unless($token && $guest->session_token_hash && hash_equals($guest->session_token_hash, hash('sha256', $token)), 403, 'Token sesi tidak valid.');
+        return $guest;
+    }
+
+    private function ownedEvent(string $code): object
+    {
+        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true) && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+        return $event;
+    }
+
+    public function printQueue(string $code): JsonResponse
+    {
+        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer', 'operator'], true), 403, 'Akses print queue ditolak.');
+        return response()->json(DB::table('print_jobs')->join('guest_sessions', 'guest_sessions.id', '=', 'print_jobs.guest_id')->where('print_jobs.event_id', $event->id)->whereIn('print_jobs.status', ['queued', 'printing'])->orderBy('print_jobs.created_at')->get(['print_jobs.id', 'print_jobs.status', 'print_jobs.attempts', 'print_jobs.error_message', 'print_jobs.created_at', 'guest_sessions.photo_url']));
+    }
+
+    public function claimPrintJob(string $id): JsonResponse
+    {
+        $job = DB::table('print_jobs')->where('id', $id)->firstOrFail();
+        $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
+        abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
+        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'queued')->update(['status' => 'printing', 'attempts' => DB::raw('attempts + 1'), 'claimed_at' => now(), 'updated_at' => now()]);
+        abort_if(! $updated, 409, 'Job sudah diambil operator lain.');
+        return response()->json(['status' => 'printing']);
+    }
+
+    public function completePrintJob(string $id): JsonResponse
+    {
+        $job = DB::table('print_jobs')->where('id', $id)->firstOrFail();
+        $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
+        abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
+        abort_unless($job->status === 'printing', 409, 'Job belum diambil.');
+        DB::table('print_jobs')->where('id', $id)->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
+        return response()->json(['status' => 'done']);
+    }
+
+    public function failPrintJob(Request $request, string $id): JsonResponse
+    {
+        $job = DB::table('print_jobs')->where('id', $id)->firstOrFail();
+        $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
+        abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
+        abort_unless(in_array($job->status, ['printing', 'queued'], true), 409, 'Job tidak dapat digagalkan.');
+        $data = $request->validate(['error_message' => ['required', 'string', 'max:500']]);
+        DB::table('print_jobs')->where('id', $id)->update(['status' => 'queued', 'error_message' => $data['error_message'], 'updated_at' => now()]);
+        return response()->json(['status' => 'queued']);
+    }
+
+    private function ownedEventById(string $id): object
+    {
+        $event = DB::table('events')->where('id', $id)->firstOrFail();
+        abort_unless(auth()->check() && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+        return $event;
     }
 
     public function metrics(string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail(); $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
-        return response()->json(['event' => $event, 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count()]);
+        $event = $this->ownedEvent($code); $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
+        return response()->json(['event' => $event, 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
     }
 }
