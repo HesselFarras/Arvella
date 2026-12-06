@@ -15,8 +15,9 @@ class ApiController extends Controller
     {
         $data = $request->validate(['name' => ['nullable', 'string', 'max:40']]);
         $token = Str::random(48);
-        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
-        return response()->json(['token' => $token, 'url' => url('/duo/' . $token)], 201);
+        $hostKey = Str::random(64);
+        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'host_key_hash' => hash('sha256', $hostKey), 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
+        return response()->json(['token' => $token, 'host_key' => $hostKey, 'url' => url('/duo/' . $token)], 201);
     }
 
     public function duoSignal(Request $request, string $token): JsonResponse
@@ -26,6 +27,10 @@ class ApiController extends Controller
         $origin = $request->header('Origin');
         abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
         $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
+        if ($data['role'] === 'host') {
+            $key = $request->header('X-Duo-Host-Key');
+            abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
+        }
         $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal'; $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
         DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode($data['signal']), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
         return response()->json(['ok' => true]);
@@ -45,9 +50,12 @@ class ApiController extends Controller
         return response()->json(['reported' => true], 201);
     }
 
-    public function leaveDuo(string $token): JsonResponse
+    public function leaveDuo(Request $request, string $token): JsonResponse
     {
-        DB::table('duo_rooms')->where('token', $token)->delete();
+        $room = DB::table('duo_rooms')->where('token', $token)->firstOrFail();
+        $key = $request->header('X-Duo-Host-Key');
+        abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
+        DB::table('duo_rooms')->where('id', $room->id)->delete();
         return response()->json(['left' => true]);
     }
 
@@ -231,7 +239,7 @@ class ApiController extends Controller
     public function reports(): JsonResponse
     {
         abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
-        return response()->json(DB::table('duo_reports')->latest()->limit(100)->get());
+        return response()->json(DB::table('duo_reports')->whereIn('room_token', DB::table('duo_rooms')->pluck('token'))->latest()->limit(100)->get());
     }
 
     public function qr(string $code): JsonResponse
@@ -325,7 +333,7 @@ class ApiController extends Controller
         $job = DB::table('print_jobs')->where('id', $id)->firstOrFail();
         $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
         abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
-        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'queued')->update(['status' => 'printing', 'attempts' => DB::raw('attempts + 1'), 'claimed_at' => now(), 'updated_at' => now()]);
+        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'queued')->update(['status' => 'printing', 'attempts' => DB::raw('attempts + 1'), 'claimed_by' => auth()->id(), 'claimed_at' => now(), 'updated_at' => now()]);
         abort_if(! $updated, 409, 'Job sudah diambil operator lain.');
         return response()->json(['status' => 'printing']);
     }
@@ -336,6 +344,7 @@ class ApiController extends Controller
         $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
         abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
         abort_unless($job->status === 'printing', 409, 'Job belum diambil.');
+        abort_unless($job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
         DB::table('print_jobs')->where('id', $id)->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
         return response()->json(['status' => 'done']);
     }
@@ -346,6 +355,7 @@ class ApiController extends Controller
         $event = DB::table('events')->where('id', $job->event_id)->firstOrFail();
         abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
         abort_unless(in_array($job->status, ['printing', 'queued'], true), 409, 'Job tidak dapat digagalkan.');
+        abort_unless($job->status === 'queued' || $job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
         $data = $request->validate(['error_message' => ['required', 'string', 'max:500']]);
         $status = $job->attempts >= 3 ? 'failed' : 'queued';
         DB::table('print_jobs')->where('id', $id)->update(['status' => $status, 'error_message' => $data['error_message'], 'updated_at' => now()]);
@@ -362,6 +372,6 @@ class ApiController extends Controller
     public function metrics(string $code): JsonResponse
     {
         $event = $this->ownedEvent($code); $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
-        return response()->json(['event' => $event, 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
     }
 }

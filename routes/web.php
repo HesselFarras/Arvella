@@ -59,8 +59,8 @@ Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::get('/events/resolve/{eventCode}', [ApiController::class, 'bootstrap']);
     Route::get('/frames/{id}', [ApiController::class, 'frame']);
     Route::get('/events/{eventCode}', [ApiController::class, 'bootstrap']);
-    Route::post('/events/{eventCode}/sessions', [ApiController::class, 'session']);
-    Route::post('/sessions/{sessionId}/photo', [ApiController::class, 'photo']);
+    Route::post('/events/{eventCode}/sessions', [ApiController::class, 'session'])->middleware('throttle:10,1');
+    Route::post('/sessions/{sessionId}/photo', [ApiController::class, 'photo'])->middleware('throttle:10,1');
     Route::get('/sessions/{sessionId}/photo', [ApiController::class, 'showPhoto'])->name('sessions.photo')->middleware('signed');
     Route::delete('/sessions/{sessionId}', [ApiController::class, 'destroySession']);
     Route::post('/sessions/{sessionId}/interests', [ApiController::class, 'interests']);

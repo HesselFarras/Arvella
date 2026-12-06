@@ -49,9 +49,10 @@ class ApiFlowTest extends TestCase
     {
         $room = $this->postJson('/api/duo/rooms', ['name' => 'A'])->assertCreated()->json();
         $token = $room['token'];
-        $this->postJson('/api/duo/' . $token . '/signal', ['role' => 'host', 'name' => 'A', 'signal' => ['type' => 'offer']])->assertOk();
+        $headers = ['X-Duo-Host-Key' => $room['host_key']];
+        $this->withHeaders($headers)->postJson('/api/duo/' . $token . '/signal', ['role' => 'host', 'name' => 'A', 'signal' => ['type' => 'offer']])->assertOk();
         $this->getJson('/api/duo/' . $token . '/state')->assertOk()->assertJsonPath('host_signal.type', 'offer');
-        $this->deleteJson('/api/duo/' . $token)->assertOk()->assertJson(['left' => true]);
+        $this->withHeaders($headers)->deleteJson('/api/duo/' . $token)->assertOk()->assertJson(['left' => true]);
         $this->getJson('/api/duo/' . $token . '/state')->assertNotFound();
     }
 
