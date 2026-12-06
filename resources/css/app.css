@@ -38,3 +38,20 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 video { background: #241e1a; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 @media (max-width: 640px) { h1 { font-size: clamp(2rem, 10vw, 3rem); } main { padding-bottom: max(1rem, env(safe-area-inset-bottom)); } }
+/* Classic guest flow */
+.classic-flow { background: #f4f3ef; color: #242422; }
+.classic-flow main { max-width: 520px; margin: auto; padding: 22px 24px 32px; }
+.classic-flow header { border-bottom: 1px solid #cecec7; padding-bottom: 16px; }
+.classic-flow .brand { font: 500 28px/1.3 'Libre Caslon Text', Georgia, serif; color: #242422; }
+.classic-flow .edition { font: 9px/1.3 monospace; letter-spacing: .08em; color: #696963; }
+.classic-flow .back-link { display: block; margin-top: 10px; color: #696963; font-size: 12px; }
+.classic-flow h1 { color: #242422; font: 500 clamp(2.1rem, 8vw, 3.2rem)/1.15 'Libre Caslon Text', Georgia, serif !important; }
+.classic-flow p { color: #696963; }
+.classic-flow .camera-card, .classic-flow .upload-card, .classic-flow .result-card { border-radius: 14px; background: #e6e5df; overflow: hidden; }
+.classic-flow video, .classic-flow #camera { width: 100%; aspect-ratio: 342/350; object-fit: cover; background: #242422; }
+.classic-flow button, .classic-flow .primary-action { border-radius: 25px; background: #242422; color: #f4f3ef; }
+.classic-flow .secondary-action { border: 1px solid #cecec7; border-radius: 25px; background: #f4f3ef; color: #242422; }
+.classic-flow input[type=file] { width: 100%; border: 1px dashed #696963; border-radius: 14px; padding: 24px 16px; background: #e6e5df; color: #696963; }
+.classic-flow .step-panel { margin-top: 28px; }
+@media (min-width: 768px) { .classic-flow main { max-width: 760px; } .classic-flow .camera-card, .classic-flow .upload-card, .classic-flow .result-card { max-width: 520px; margin-inline: auto; } }
+
