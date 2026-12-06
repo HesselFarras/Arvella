@@ -32,14 +32,17 @@ class ApiController extends Controller
             abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
         }
         $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal'; $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
-        DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode($data['signal']), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
+        $signals = $room->{$column} ? json_decode($room->{$column}, true) : [];
+        if (! is_array($signals) || array_is_list($signals) === false) $signals = [$signals];
+        $signals[] = $data['signal'];
+        DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode(array_slice($signals, -50)), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
         return response()->json(['ok' => true]);
     }
 
     public function duoState(string $token): JsonResponse
     {
         $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
-        return response()->json(['host_name' => $room->host_name, 'guest_name' => $room->guest_name, 'host_signal' => $room->host_signal ? json_decode($room->host_signal, true) : null, 'guest_signal' => $room->guest_signal ? json_decode($room->guest_signal, true) : null]);
+        return response()->json(['host_name' => $room->host_name, 'guest_name' => $room->guest_name, 'host_signal' => $room->host_signal ? json_decode($room->host_signal, true) : [], 'guest_signal' => $room->guest_signal ? json_decode($room->guest_signal, true) : []]);
     }
 
     public function reportDuo(Request $request, string $token): JsonResponse
