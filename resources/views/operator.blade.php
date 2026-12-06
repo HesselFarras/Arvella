@@ -65,7 +65,7 @@ queue.onclick = async (e) => {
         win.document.body.append(img);
         return;
     }
-    if (target.matches('.bluetooth')) { try { await window.ArvellaBluetooth.printEscPos(new Uint8Array()); alert('Printer terhubung.'); } catch (err) { alert(err.message); } return; }
+    if (target.matches('.bluetooth')) { try { const response = await fetch(target.closest('[data-job]')?.dataset.url || target.previousElementSibling?.dataset.url); const bytes = new Uint8Array(await response.arrayBuffer()); await window.ArvellaBluetooth.printEscPos(bytes); alert('Data foto terkirim ke printer.'); } catch (err) { alert(err.message); } return; }
     if (!target.matches('.claim,.done,.failed')) return;
     try {
         const id = target.dataset.id;
