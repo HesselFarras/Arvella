@@ -295,8 +295,6 @@ class ApiController extends Controller
     public function storeFrame(Request $request, string $code): JsonResponse
     {
         $event = $this->ownedEvent($code);
-        $request->validate(['frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
-        $event = $this->ownedEvent($code);
         $data = $request->validate(['name' => ['nullable', 'string', 'max:80'], 'sponsor_name' => ['nullable', 'string', 'max:100'], 'frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
         $path = $request->file('frame')->store('frames', 'local');
         $id = (string) Str::uuid();
