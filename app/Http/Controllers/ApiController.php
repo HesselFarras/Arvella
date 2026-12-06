@@ -75,7 +75,7 @@ class ApiController extends Controller
 
     public function bootstrap(string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->first();
+        $event = DB::table('events')->whereRaw('lower(event_code) = ?', [mb_strtolower($code)])->first();
         if (! $event && $code === 'demo') {
             $org = (string) Str::uuid(); $id = (string) Str::uuid();
             DB::table('organizations')->insert(['id' => $org, 'name' => 'Arvella Demo', 'created_at' => now(), 'updated_at' => now()]);
@@ -238,7 +238,7 @@ class ApiController extends Controller
 
     public function reports(): JsonResponse
     {
-        abort_unless(auth()->check() && auth()->user()->role === 'admin', 403, 'Akses moderation ditolak.');
+        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
         return response()->json(DB::table('duo_reports')->whereIn('room_token', DB::table('duo_rooms')->pluck('token'))->latest()->limit(100)->get());
     }
 
@@ -357,8 +357,9 @@ class ApiController extends Controller
         abort_unless(in_array($job->status, ['printing', 'queued'], true), 409, 'Job tidak dapat digagalkan.');
         abort_unless($job->status === 'queued' || $job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
         $data = $request->validate(['error_message' => ['required', 'string', 'max:500']]);
-        $status = $job->attempts >= 3 ? 'failed' : 'queued';
-        DB::table('print_jobs')->where('id', $id)->update(['status' => $status, 'error_message' => $data['error_message'], 'updated_at' => now()]);
+        $attempts = $job->attempts + 1;
+        $status = $attempts >= 3 ? 'failed' : 'queued';
+        DB::table('print_jobs')->where('id', $id)->update(['status' => $status, 'attempts' => $attempts, 'claimed_by' => null, 'error_message' => $data['error_message'], 'updated_at' => now()]);
         return response()->json(['status' => $status]);
     }
 
@@ -372,6 +373,6 @@ class ApiController extends Controller
     public function metrics(string $code): JsonResponse
     {
         $event = $this->ownedEvent($code); $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
-        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'print_limit_per_guest', 'retention_days']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
     }
 }
