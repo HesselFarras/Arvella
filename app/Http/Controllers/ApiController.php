@@ -126,9 +126,15 @@ class ApiController extends Controller
         if ($guest->photo_url && $guest->photo_url !== $path) {
             Storage::disk('local')->delete($guest->photo_url);
         }
-        if ($request->header('X-Frame-Id')) DB::table('event_frames')->where('id', $request->header('X-Frame-Id'))->where('event_id', $guest->event_id)->increment('usage_count');
+        $frameId = $request->header('X-Frame-Id');
+        if ($frameId) {
+            $frame = DB::table('event_frames')->where('id', $frameId)->where('event_id', $guest->event_id)->where('is_active', true)->first();
+            abort_unless($frame, 422, 'Frame tidak valid.');
+            DB::table('event_frames')->where('id', $frame->id)->increment('usage_count');
+        }
         DB::table('guest_sessions')->where('id', $id)->update([
             'photo_url' => $path,
+            'frame_id' => $frameId,
             'photo_attempts' => $guest->photo_attempts + 1,
             'photo_uploaded_at' => now(),
             'photo_sha256' => $hash,
