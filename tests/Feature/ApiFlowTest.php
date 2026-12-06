@@ -122,7 +122,102 @@ class ApiFlowTest extends TestCase
             $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/photo", ['photo' => $file])->assertOk();
         }
 
-        $this->postJson("/api/sessions/{$session}/photo", ['photo' => $file])
+        $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/photo", ['photo' => $file])
             ->assertTooManyRequests();
+    }
+
+    public function test_signed_photo_url_serves_the_stored_file(): void
+    {
+        $this->getJson('/api/events/demo');
+        $sessionResponse = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $session = $sessionResponse->json('session_id');
+        $token = $sessionResponse->json('session_token');
+        $file = \Illuminate\Http\UploadedFile::fake()->image('moment.jpg', 80, 80);
+
+        $url = $this->withHeader('X-Session-Token', $token)->post('/api/sessions/' . $session . '/photo', ['photo' => $file])->assertOk()->json('photo_url');
+        $stored = DB::table('guest_sessions')->where('id', $session)->value('photo_url');
+        $this->assertTrue(\Illuminate\Support\Facades\Storage::disk('local')->exists($stored));
+        $this->assertStringStartsWith('photos/', $stored);
+
+        $this->get($url)->assertOk();
+        $this->withHeader('X-Session-Token', $token)->deleteJson('/api/sessions/' . $session)->assertOk();
+        $this->assertFalse(\Illuminate\Support\Facades\Storage::disk('local')->exists($stored));
+    }
+
+    public function test_print_queue_hides_other_organizer_events(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $this->postJson('/api/events', ['name' => 'Mine', 'event_code' => 'mine-event'])->assertCreated();
+        $this->post('/logout');
+
+        \App\Models\User::factory()->create(['email' => 'other@example.com', 'role' => 'organizer']);
+        $this->post('/login', ['email' => 'other@example.com', 'password' => 'password']);
+        $this->getJson('/api/events/mine-event/print-queue')->assertForbidden();
+    }
+
+    public function test_print_key_cannot_be_reused_by_another_session(): void
+    {
+        $this->getJson('/api/events/demo');
+        $open = fn () => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $first = $open();
+        $second = $open();
+        foreach ([$first, $second] as $session) {
+            $this->withHeader('X-Session-Token', $session->json('session_token'))
+                ->post('/api/sessions/' . $session->json('session_id') . '/photo', ['photo' => \Illuminate\Http\UploadedFile::fake()->image('m.jpg')])
+                ->assertOk();
+        }
+
+        $this->withHeader('X-Session-Token', $first->json('session_token'))
+            ->withHeader('Idempotency-Key', 'print-key-1')
+            ->postJson('/api/sessions/' . $first->json('session_id') . '/print')
+            ->assertOk();
+        $this->withHeader('X-Session-Token', $second->json('session_token'))
+            ->withHeader('Idempotency-Key', 'print-key-1')
+            ->postJson('/api/sessions/' . $second->json('session_id') . '/print')
+            ->assertStatus(409);
+    }
+
+    public function test_report_requires_a_live_duo_room(): void
+    {
+        $this->postJson('/api/duo/not-a-room/report', ['reason' => 'spam'])->assertNotFound();
+    }
+
+    public function test_retention_consent_sets_expiry_from_retention_days(): void
+    {
+        $this->getJson('/api/events/demo');
+        DB::table('events')->where('event_code', 'demo')->update(['retention_days' => 3, 'ends_at' => now()->addHour()]);
+        $kept = $this->postJson('/api/events/demo/sessions', ['consent_retention' => true])->json('session_id');
+        $dropped = $this->postJson('/api/events/demo/sessions', ['consent_retention' => false])->json('session_id');
+
+        $this->assertTrue(now()->addDays(2)->lessThan(DB::table('guest_sessions')->where('id', $kept)->value('expires_at')));
+        $this->assertTrue(now()->addDays(2)->greaterThan(DB::table('guest_sessions')->where('id', $dropped)->value('expires_at')));
+    }
+
+    public function test_expired_session_cannot_print_or_match(): void
+    {
+        $this->getJson('/api/events/demo');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/' . $id . '/photo', ['photo' => \Illuminate\Http\UploadedFile::fake()->image('m.jpg')])->assertOk();
+        DB::table('guest_sessions')->where('id', $id)->update(['expires_at' => now()->subMinute()]);
+
+        $tag = DB::table('interest_tags')->value('id');
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/sessions/' . $id . '/interests', ['tag_ids' => [$tag]])->assertStatus(410);
+        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'expired-print-1')->postJson('/api/sessions/' . $id . '/print')->assertStatus(410);
+    }
+
+    public function test_disabled_live_match_returns_no_matches(): void
+    {
+        $this->getJson('/api/events/demo');
+        DB::table('events')->where('event_code', 'demo')->update(['live_match_enabled' => false]);
+        $open = fn (bool $public) => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => $public, 'consent_retention' => false]);
+        $a = $open(true);
+        $b = $open(false);
+        $tag = DB::table('interest_tags')->value('id');
+        $this->withHeader('X-Session-Token', $a->json('session_token'))->postJson('/api/sessions/' . $a->json('session_id') . '/interests', ['tag_ids' => [$tag]])->assertOk();
+        $this->withHeader('X-Session-Token', $b->json('session_token'))->postJson('/api/sessions/' . $b->json('session_id') . '/interests', ['tag_ids' => [$tag]])
+            ->assertOk()->assertJsonPath('match', null)->assertJsonPath('matches', []);
     }
 }

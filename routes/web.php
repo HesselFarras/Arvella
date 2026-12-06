@@ -14,7 +14,7 @@ $ownedEvent = function (string $eventCode) {
 Route::get('/', fn () => view('welcome'));
 Route::get('/health', fn () => response()->json(['status' => 'ok', 'app' => config('app.name')]));
 Route::get('/login', [AuthController::class, 'create'])->name('login');
-Route::post('/login', [AuthController::class, 'store']);
+Route::post('/login', [AuthController::class, 'store'])->middleware('throttle:5,1');
 Route::post('/logout', [AuthController::class, 'destroy'])->middleware('auth');
 Route::get('/start', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
 Route::get('/booth', fn () => view('access', ['eventCode' => null, 'standalone' => true, 'offline' => true]));
