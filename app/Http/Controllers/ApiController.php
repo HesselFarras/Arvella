@@ -238,7 +238,7 @@ class ApiController extends Controller
 
     public function reports(): JsonResponse
     {
-        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+        abort_unless(auth()->check() && auth()->user()->role === 'admin', 403, 'Akses moderation ditolak.');
         return response()->json(DB::table('duo_reports')->whereIn('room_token', DB::table('duo_rooms')->pluck('token'))->latest()->limit(100)->get());
     }
 
