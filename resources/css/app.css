@@ -18,6 +18,17 @@ h1, h2, h3, h4 { font-family: 'Libre Caslon Text', Georgia, serif; font-weight: 
 :where([class*="shadow"]) { --tw-shadow-color: rgba(45, 32, 22, .10) !important; }
 .photo-editorial { background: #fffdf9; border: 1px solid #e3d8c8; box-shadow: 0 2px 8px rgba(36,30,26,.05); }
 .photo-editorial img { border: 1px solid #c28b38; }
+.landing { min-height: 100vh; background: #f4f3ef; color: #242422; font-family: 'Plus Jakarta Sans', sans-serif; }
+.landing-header { max-width: 1100px; margin: auto; padding: 22px 24px 0; display: flex; justify-content: space-between; align-items: center; }
+.wordmark, .landing h1, .strip b { font-family: 'Libre Caslon Text', Georgia, serif; }
+.wordmark { font-size: 28px; color: #242422; }
+.edition, .eyebrow, .landing-footer { font-family: monospace; font-size: 10px; letter-spacing: .08em; color: #696963; }
+.landing-main { max-width: 520px; margin: auto; padding: 42px 24px 30px; text-align: center; }
+.eyebrow { margin-bottom: 8px; }.landing h1 { font-size: clamp(43px, 8vw, 76px); line-height: 1.05; font-weight: 500 !important; margin: 0; }.landing h1 em { font-weight: 500; }.subtitle { color: #696963; margin: 14px 0 38px; }
+.memory-stage { height: 297px; background: #e6e5df; border-radius: 84px; position: relative; overflow: hidden; }.strip { position: absolute; width: 112px; height: 248px; top: 18px; background: #242422; padding: 9px; box-shadow: 1px 8px 12px #0003; }.strip-one { left: 25%; transform: rotate(-9deg); }.strip-two { left: 49%; transform: rotate(8deg); }.memory { height: 48px; margin-bottom: 4px; background: linear-gradient(135deg,#c9a58d,#696963 45%,#242422); }.m2,.m6 { background: linear-gradient(135deg,#696963,#d8c5a0,#242422); }.m3,.m7 { background: linear-gradient(135deg,#242422,#c28b38,#696963); }.m4,.m8 { background: linear-gradient(135deg,#d8b69c,#242422,#c28b38); }.strip b { display: block; color: #f4f3ef; font-size: 15px; margin-top: 5px; }.sparkle { position: absolute; font: 48px 'Libre Caslon Text'; z-index: 2; }.sparkle-left { left: 8%; top: -5px; }.sparkle-right { right: 8%; bottom: 10px; font-size: 35px; }.stamp { position: absolute; z-index: 3; left: 3%; bottom: 35px; background: #f4f3ef; border-radius: 28px; padding: 10px 14px; font: italic 13px 'Libre Caslon Text'; transform: rotate(-9deg); }
+.landing-actions { display: grid; gap: 12px; margin-top: 24px; }.landing-actions a { min-height: 50px; display: grid; place-items: center; border-radius: 25px; text-decoration: none; font-size: 14px; }.action-primary { background: #242422; color: #f4f3ef; }.action-secondary { border: 1px solid #cecec7; color: #242422; }.action-link { color: #696963; }.landing-footer { text-align: center; border-top: 1px solid #cecec7; padding: 16px 24px; margin-top: 10px; }
+@media (min-width: 768px) { .landing-main { max-width: 760px; padding-top: 70px; }.memory-stage { height: 360px; max-width: 520px; margin: 38px auto 0; }.strip { transform: scale(1.15) rotate(-9deg); transform-origin: center; }.strip-two { transform: scale(1.15) rotate(8deg); }.landing-actions { max-width: 520px; margin: 30px auto 0; grid-template-columns: 1fr 1fr; }.action-link { grid-column: 1 / -1; } }
+
 
 /* UX: thumb-friendly, keyboard-visible, low-motion friendly. */
 button, a, input, select { min-height: 44px; }
