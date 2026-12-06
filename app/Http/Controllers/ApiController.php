@@ -348,7 +348,8 @@ class ApiController extends Controller
         abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
         abort_unless($job->status === 'printing', 409, 'Job belum diambil.');
         abort_unless($job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
-        DB::table('print_jobs')->where('id', $id)->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
+        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'printing')->where('claimed_by', auth()->id())->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
+        abort_if(! $updated, 409, 'Job sudah berubah.');
         return response()->json(['status' => 'done']);
     }
 
