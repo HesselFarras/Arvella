@@ -26,23 +26,33 @@ class ApiController extends Controller
     {
         $data = $request->validate(['role' => ['required', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40']]);
         abort_if(strlen(json_encode($data['signal'])) > 65536, 422, 'Signal terlalu besar.');
+        abort_unless(isset($data['signal']['type']) && is_string($data['signal']['type']) && in_array($data['signal']['type'], ['offer', 'answer', 'candidate'], true), 422, 'Tipe signal tidak valid.');
+        if (in_array($data['signal']['type'], ['offer', 'answer'], true)) {
+            abort_unless(isset($data['signal']['description']) && is_array($data['signal']['description']) && in_array($data['signal']['description']['type'] ?? null, ['offer', 'answer'], true) && is_string($data['signal']['description']['sdp'] ?? null), 422, 'Description signal tidak valid.');
+        }
+        if ($data['signal']['type'] === 'candidate') {
+            abort_unless(isset($data['signal']['candidate']) && is_array($data['signal']['candidate']), 422, 'Candidate signal tidak valid.');
+        }
         $origin = $request->header('Origin');
         abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
-        $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
-        if ($data['role'] === 'host') {
-            $key = $request->header('X-Duo-Host-Key');
-            abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
-        }
-        $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal';
-        $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
-        $signals = $room->{$column} ? json_decode($room->{$column}, true) : [];
-        if (! is_array($signals) || array_is_list($signals) === false) {
-            $signals = [$signals];
-        }
-        $signals[] = $data['signal'];
-        DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode(array_slice($signals, -50)), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
+        $data['signal']['id'] ??= (string) Str::uuid();
+        DB::transaction(function () use ($data, $request, $token): void {
+            $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->lockForUpdate()->firstOrFail();
+            if ($data['role'] === 'host') {
+                $key = $request->header('X-Duo-Host-Key');
+                abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
+            }
+            $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal';
+            $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
+            $signals = $room->{$column} ? json_decode($room->{$column}, true) : [];
+            if (! is_array($signals) || array_is_list($signals) === false) {
+                $signals = [$signals];
+            }
+            $signals[] = $data['signal'];
+            DB::table('duo_rooms')->where('id', $room->id)->update([$column => json_encode(array_slice($signals, -50)), $name => $data['name'] ?? 'Guest', 'updated_at' => now()]);
+        });
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'signal_id' => $data['signal']['id']]);
     }
 
     public function duoState(string $token): JsonResponse

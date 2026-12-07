@@ -2,8 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class ApiFlowTest extends TestCase
@@ -40,9 +44,9 @@ class ApiFlowTest extends TestCase
         $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
         $event = $this->postJson('/api/events', ['name' => 'Owned Event', 'event_code' => 'owned-event'])->json('event_code');
         $this->post('/logout');
-        \App\Models\User::factory()->create(['email' => 'other@example.com']);
+        User::factory()->create(['email' => 'other@example.com']);
         $this->post('/login', ['email' => 'other@example.com', 'password' => 'password']);
-        $this->get('/dashboard/' . $event)->assertForbidden();
+        $this->get('/dashboard/'.$event)->assertForbidden();
     }
 
     public function test_duo_room_can_be_created_read_and_deleted(): void
@@ -50,17 +54,27 @@ class ApiFlowTest extends TestCase
         $room = $this->postJson('/api/duo/rooms', ['name' => 'A'])->assertCreated()->json();
         $token = $room['token'];
         $headers = ['X-Duo-Host-Key' => $room['host_key']];
-        $this->withHeaders($headers)->postJson('/api/duo/' . $token . '/signal', ['role' => 'host', 'name' => 'A', 'signal' => ['type' => 'offer']])->assertOk();
-        $this->getJson('/api/duo/' . $token . '/state')->assertOk()->assertJsonPath('host_signal.type', 'offer');
-        $this->withHeaders($headers)->deleteJson('/api/duo/' . $token)->assertOk()->assertJson(['left' => true]);
-        $this->getJson('/api/duo/' . $token . '/state')->assertNotFound();
+        $this->withHeaders($headers)->postJson('/api/duo/'.$token.'/signal', ['role' => 'host', 'name' => 'A', 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])->assertOk()->assertJsonStructure(['signal_id']);
+        $this->getJson('/api/duo/'.$token.'/state')->assertOk()->assertJsonPath('host_signal.type', 'offer')->assertJsonPath('host_signal.id', fn ($id) => is_string($id));
+        $this->withHeaders($headers)->deleteJson('/api/duo/'.$token)->assertOk()->assertJson(['left' => true]);
+        $this->getJson('/api/duo/'.$token.'/state')->assertNotFound();
+    }
+
+    public function test_duo_signal_requires_valid_role_and_host_key(): void
+    {
+        $room = $this->postJson('/api/duo/rooms')->assertCreated()->json();
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])->assertForbidden();
+        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'invalid', 'signal' => []])->assertUnprocessable();
+        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'unknown']])->assertUnprocessable();
+        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'offer']])->assertUnprocessable();
+        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'candidate']])->assertUnprocessable();
     }
 
     public function test_expired_duo_room_is_inaccessible(): void
     {
         $token = str_repeat('a', 48);
-        DB::table('duo_rooms')->insert(['id' => (string) \Illuminate\Support\Str::uuid(), 'token' => $token, 'expires_at' => now()->subMinute(), 'created_at' => now(), 'updated_at' => now()]);
-        $this->getJson('/api/duo/' . $token . '/state')->assertNotFound();
+        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'expires_at' => now()->subMinute(), 'created_at' => now(), 'updated_at' => now()]);
+        $this->getJson('/api/duo/'.$token.'/state')->assertNotFound();
     }
 
     public function test_default_event_resolves_for_standalone_entry(): void
@@ -104,7 +118,7 @@ class ApiFlowTest extends TestCase
     {
         $this->getJson('/api/events/demo');
         $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false])->json('session_id');
-        $file = \Illuminate\Http\UploadedFile::fake()->image('moment.jpg');
+        $file = UploadedFile::fake()->image('moment.jpg');
         $this->withHeader('X-Session-Token', 'invalid')->postJson("/api/sessions/{$session}/photo", ['photo' => $file])->assertForbidden();
     }
 
@@ -117,7 +131,7 @@ class ApiFlowTest extends TestCase
         ]);
         $session = $sessionResponse->json('session_id');
         $token = $sessionResponse->json('session_token');
-        $file = \Illuminate\Http\UploadedFile::fake()->image('moment.jpg', 100, 100);
+        $file = UploadedFile::fake()->image('moment.jpg', 100, 100);
 
         foreach (range(1, 5) as $attempt) {
             $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/photo", ['photo' => $file])->assertOk();
@@ -133,16 +147,16 @@ class ApiFlowTest extends TestCase
         $sessionResponse = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
         $session = $sessionResponse->json('session_id');
         $token = $sessionResponse->json('session_token');
-        $file = \Illuminate\Http\UploadedFile::fake()->image('moment.jpg', 80, 80);
+        $file = UploadedFile::fake()->image('moment.jpg', 80, 80);
 
-        $url = $this->withHeader('X-Session-Token', $token)->post('/api/sessions/' . $session . '/photo', ['photo' => $file])->assertOk()->json('photo_url');
+        $url = $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$session.'/photo', ['photo' => $file])->assertOk()->json('photo_url');
         $stored = DB::table('guest_sessions')->where('id', $session)->value('photo_url');
-        $this->assertTrue(\Illuminate\Support\Facades\Storage::disk('local')->exists($stored));
+        $this->assertTrue(Storage::disk('local')->exists($stored));
         $this->assertStringStartsWith('photos/', $stored);
 
         $this->get($url)->assertOk();
-        $this->withHeader('X-Session-Token', $token)->deleteJson('/api/sessions/' . $session)->assertOk();
-        $this->assertFalse(\Illuminate\Support\Facades\Storage::disk('local')->exists($stored));
+        $this->withHeader('X-Session-Token', $token)->deleteJson('/api/sessions/'.$session)->assertOk();
+        $this->assertFalse(Storage::disk('local')->exists($stored));
     }
 
     public function test_print_queue_hides_other_organizer_events(): void
@@ -152,7 +166,7 @@ class ApiFlowTest extends TestCase
         $this->postJson('/api/events', ['name' => 'Mine', 'event_code' => 'mine-event'])->assertCreated();
         $this->post('/logout');
 
-        \App\Models\User::factory()->create(['email' => 'other@example.com', 'role' => 'organizer']);
+        User::factory()->create(['email' => 'other@example.com', 'role' => 'organizer']);
         $this->post('/login', ['email' => 'other@example.com', 'password' => 'password']);
         $this->getJson('/api/events/mine-event/print-queue')->assertForbidden();
     }
@@ -165,17 +179,17 @@ class ApiFlowTest extends TestCase
         $second = $open();
         foreach ([$first, $second] as $session) {
             $this->withHeader('X-Session-Token', $session->json('session_token'))
-                ->post('/api/sessions/' . $session->json('session_id') . '/photo', ['photo' => \Illuminate\Http\UploadedFile::fake()->image('m.jpg')])
+                ->post('/api/sessions/'.$session->json('session_id').'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])
                 ->assertOk();
         }
 
         $this->withHeader('X-Session-Token', $first->json('session_token'))
             ->withHeader('Idempotency-Key', 'print-key-1')
-            ->postJson('/api/sessions/' . $first->json('session_id') . '/print')
+            ->postJson('/api/sessions/'.$first->json('session_id').'/print')
             ->assertOk();
         $this->withHeader('X-Session-Token', $second->json('session_token'))
             ->withHeader('Idempotency-Key', 'print-key-1')
-            ->postJson('/api/sessions/' . $second->json('session_id') . '/print')
+            ->postJson('/api/sessions/'.$second->json('session_id').'/print')
             ->assertStatus(409);
     }
 
@@ -201,12 +215,12 @@ class ApiFlowTest extends TestCase
         $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
         $id = $session->json('session_id');
         $token = $session->json('session_token');
-        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/' . $id . '/photo', ['photo' => \Illuminate\Http\UploadedFile::fake()->image('m.jpg')])->assertOk();
+        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
         DB::table('guest_sessions')->where('id', $id)->update(['expires_at' => now()->subMinute()]);
 
         $tag = DB::table('interest_tags')->value('id');
-        $this->withHeader('X-Session-Token', $token)->postJson('/api/sessions/' . $id . '/interests', ['tag_ids' => [$tag]])->assertStatus(410);
-        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'expired-print-1')->postJson('/api/sessions/' . $id . '/print')->assertStatus(410);
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/sessions/'.$id.'/interests', ['tag_ids' => [$tag]])->assertStatus(410);
+        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'expired-print-1')->postJson('/api/sessions/'.$id.'/print')->assertStatus(410);
     }
 
     public function test_disabled_live_match_returns_no_matches(): void
@@ -217,8 +231,8 @@ class ApiFlowTest extends TestCase
         $a = $open(true);
         $b = $open(false);
         $tag = DB::table('interest_tags')->value('id');
-        $this->withHeader('X-Session-Token', $a->json('session_token'))->postJson('/api/sessions/' . $a->json('session_id') . '/interests', ['tag_ids' => [$tag]])->assertOk();
-        $this->withHeader('X-Session-Token', $b->json('session_token'))->postJson('/api/sessions/' . $b->json('session_id') . '/interests', ['tag_ids' => [$tag]])
+        $this->withHeader('X-Session-Token', $a->json('session_token'))->postJson('/api/sessions/'.$a->json('session_id').'/interests', ['tag_ids' => [$tag]])->assertOk();
+        $this->withHeader('X-Session-Token', $b->json('session_token'))->postJson('/api/sessions/'.$b->json('session_id').'/interests', ['tag_ids' => [$tag]])
             ->assertOk()->assertJsonPath('match', null)->assertJsonPath('matches', []);
     }
 }

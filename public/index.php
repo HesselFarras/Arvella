@@ -5,6 +5,17 @@ use Illuminate\Http\Request;
 
 define('LARAVEL_START', microtime(true));
 
+foreach (['APP_KEY'] as $blankEnv) {
+    $fromGetenv = getenv($blankEnv);
+    $fromEnv = $_ENV[$blankEnv] ?? null;
+    $fromServer = $_SERVER[$blankEnv] ?? null;
+
+    if (($fromGetenv === '' || $fromGetenv === false) && ($fromEnv === '' || $fromEnv === null) && ($fromServer === '' || $fromServer === null)) {
+        putenv($blankEnv);
+        unset($_ENV[$blankEnv], $_SERVER[$blankEnv]);
+    }
+}
+
 // Determine if the application is in maintenance mode...
 if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php')) {
     require $maintenance;

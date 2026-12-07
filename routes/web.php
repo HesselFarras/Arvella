@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 $ownedEvent = function (string $eventCode) {
     $event = DB::table('events')->where('event_code', $eventCode)->firstOrFail();
     abort_unless($event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+
     return $event;
 };
 
@@ -23,25 +24,29 @@ Route::get('/result', fn () => view('guest', ['eventCode' => null, 'standalone' 
 Route::get('/print', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth/capture', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
-Route::get('/duo/{token}', fn (string $token) => view('duo', ['token' => $token]));
+Route::get('/duo/{token?}', fn (?string $token = null) => view('duo', ['token' => $token]));
 Route::get('/event/{eventCode}', fn (string $eventCode) => view('access', ['eventCode' => $eventCode, 'standalone' => false]));
 Route::get('/event/{eventCode}/capture', fn (string $eventCode) => view('guest', ['eventCode' => $eventCode, 'standalone' => false]));
 Route::middleware('auth')->group(function () use ($ownedEvent) {
     Route::get('/organizer', fn () => view('organizer'));
     Route::get('/operator', function () {
         abort_unless(in_array(auth()->user()->role, ['admin', 'operator'], true), 403, 'Akses operator ditolak.');
+
         return view('operator');
     });
     Route::get('/reports', function () {
         abort_unless(in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+
         return view('reports');
     });
     Route::get('/dashboard/{eventCode}', function (string $eventCode) use ($ownedEvent) {
         $ownedEvent($eventCode);
+
         return view('dashboard', ['eventCode' => $eventCode]);
     });
     Route::get('/dashboard/{eventCode}/{page}', function (string $eventCode, string $page) use ($ownedEvent) {
         $ownedEvent($eventCode);
+
         return view('dashboard', ['eventCode' => $eventCode, 'page' => $page]);
     })->whereIn('page', ['overview', 'settings', 'booths', 'tags', 'frames', 'radar', 'analytics']);
 });
@@ -50,10 +55,10 @@ Route::get('/terms', fn () => view('terms'));
 Route::get('/how-it-works', fn () => view('how-it-works'));
 Route::get('/for-organizers', fn () => view('for-organizers'));
 Route::prefix('api')->middleware('throttle:60,1')->group(function () {
-    Route::post('/duo/rooms', [ApiController::class, 'createDuoRoom']);
-    Route::post('/duo/{token}/signal', [ApiController::class, 'duoSignal']);
-    Route::get('/duo/{token}/state', [ApiController::class, 'duoState']);
-    Route::post('/duo/{token}/report', [ApiController::class, 'reportDuo']);
+    Route::post('/duo/rooms', [ApiController::class, 'createDuoRoom'])->middleware('throttle:10,1');
+    Route::post('/duo/{token}/signal', [ApiController::class, 'duoSignal'])->middleware('throttle:120,1');
+    Route::get('/duo/{token}/state', [ApiController::class, 'duoState'])->middleware('throttle:120,1');
+    Route::post('/duo/{token}/report', [ApiController::class, 'reportDuo'])->middleware('throttle:5,1');
     Route::delete('/duo/{token}', [ApiController::class, 'leaveDuo']);
     Route::get('/events/default', [ApiController::class, 'defaultEvent']);
     Route::get('/events/resolve/{eventCode}', [ApiController::class, 'bootstrap']);
