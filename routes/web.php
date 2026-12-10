@@ -2,12 +2,13 @@
 
 use App\Http\Controllers\ApiController;
 use App\Http\Controllers\AuthController;
-use Illuminate\Support\Facades\DB;
+use App\Models\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 $ownedEvent = function (string $eventCode) {
-    $event = DB::table('events')->where('event_code', $eventCode)->firstOrFail();
-    abort_unless($event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+    $event = Event::where('event_code', $eventCode)->firstOrFail();
+    Gate::authorize('view', $event);
 
     return $event;
 };
@@ -72,6 +73,7 @@ Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::post('/sessions/{sessionId}/print', [ApiController::class, 'print']);
     Route::get('/sessions/{sessionId}/print-status', [ApiController::class, 'printStatus']);
     Route::get('/events/{eventCode}/metrics', [ApiController::class, 'metrics'])->middleware('auth');
+    Route::post('/metrics', [ApiController::class, 'metric'])->middleware('throttle:30,1');
     Route::get('/events/{eventCode}/print-queue', [ApiController::class, 'printQueue'])->middleware('auth');
     Route::post('/print-jobs/{id}/claim', [ApiController::class, 'claimPrintJob'])->middleware('auth');
     Route::post('/print-jobs/{id}/done', [ApiController::class, 'completePrintJob'])->middleware('auth');
@@ -82,6 +84,8 @@ Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::get('/reports', [ApiController::class, 'reports'])->middleware('auth');
     Route::delete('/reports/{id}', [ApiController::class, 'destroyReport'])->middleware('auth');
     Route::get('/events/{eventCode}/qr', [ApiController::class, 'qr'])->middleware('auth');
+    Route::get('/events/{eventCode}/sponsor-logo', [ApiController::class, 'sponsorLogo']);
+    Route::post('/events/{eventCode}/sponsor-logo', [ApiController::class, 'storeSponsorLogo'])->middleware('auth');
     Route::get('/events/{eventCode}/booths', [ApiController::class, 'booths'])->middleware('auth');
     Route::post('/events/{eventCode}/booths', [ApiController::class, 'storeBooth'])->middleware('auth');
     Route::delete('/events/{eventCode}/booths/{id}', [ApiController::class, 'destroyBooth'])->middleware('auth');

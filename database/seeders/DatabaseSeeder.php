@@ -27,5 +27,10 @@ class DatabaseSeeder extends Seeder
             'password' => $password,
             'role' => 'operator',
         ]);
+        User::updateOrCreate(['email' => 'admin@example.com'], [
+            'name' => 'Arvella Admin',
+            'password' => $password,
+            'role' => 'admin',
+        ]);
     }
 }
