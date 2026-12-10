@@ -9,14 +9,22 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        $password = env('SEED_DEFAULT_PASSWORD');
+        if (! $password && app()->environment('production')) {
+            $this->command?->warn('Lewati akun demo: set SEED_DEFAULT_PASSWORD untuk production.');
+
+            return;
+        }
+        $password ??= 'password';
+
         User::updateOrCreate(['email' => 'organizer@example.com'], [
             'name' => 'Arvella Organizer',
-            'password' => 'password',
+            'password' => $password,
             'role' => 'organizer',
         ]);
         User::updateOrCreate(['email' => 'operator@example.com'], [
             'name' => 'Arvella Print Operator',
-            'password' => 'password',
+            'password' => $password,
             'role' => 'operator',
         ]);
     }

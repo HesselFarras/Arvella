@@ -235,4 +235,91 @@ class ApiFlowTest extends TestCase
         $this->withHeader('X-Session-Token', $b->json('session_token'))->postJson('/api/sessions/'.$b->json('session_id').'/interests', ['tag_ids' => [$tag]])
             ->assertOk()->assertJsonPath('match', null)->assertJsonPath('matches', []);
     }
+
+    public function test_session_accepts_event_code_with_different_case(): void
+    {
+        $this->getJson('/api/events/demo');
+        $this->postJson('/api/events/DeMo/sessions', ['consent_public_display' => false, 'consent_retention' => false])
+            ->assertOk()
+            ->assertJsonPath('event.event_code', 'demo');
+    }
+
+    public function test_session_binds_valid_booth_code(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $event = $this->postJson('/api/events', ['name' => 'Booth Event', 'event_code' => 'booth-event'])->json('event_code');
+        $this->putJson('/api/events/'.$event, ['name' => 'Booth Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7])->assertOk();
+        $booth = $this->postJson('/api/events/'.$event.'/booths', ['name' => 'Gate'])->json('qr_code');
+
+        $session = $this->postJson('/api/events/'.$event.'/sessions', ['consent_public_display' => false, 'consent_retention' => false, 'booth_code' => $booth])->assertOk()->json('session_id');
+
+        $this->assertSame($booth, DB::table('booths')->where('id', DB::table('guest_sessions')->where('id', $session)->value('booth_id'))->value('qr_code'));
+        $this->postJson('/api/events/'.$event.'/sessions', ['booth_code' => 'not-real'])->assertUnprocessable();
+    }
+
+    public function test_failing_a_queued_job_marks_it_failed_without_consuming_attempts(): void
+    {
+        $job = $this->openPrintJob();
+        $this->actingAs(User::where('email', 'operator@example.com')->firstOrFail());
+
+        $this->postJson('/api/print-jobs/'.$job.'/failed', ['error_message' => 'Printer offline'])->assertOk()->assertJsonPath('status', 'failed');
+        $this->assertDatabaseHas('print_jobs', ['id' => $job, 'status' => 'failed', 'attempts' => 0]);
+        $this->postJson('/api/print-jobs/'.$job.'/failed', ['error_message' => 'Retry'])->assertStatus(409);
+    }
+
+    public function test_admin_can_complete_a_job_claimed_by_an_operator(): void
+    {
+        $job = $this->openPrintJob();
+        $this->actingAs(User::where('email', 'operator@example.com')->firstOrFail());
+        $this->postJson('/api/print-jobs/'.$job.'/claim')->assertOk();
+        $this->post('/logout');
+
+        $admin = User::factory()->create(['email' => 'admin@example.com', 'role' => 'admin']);
+        $this->actingAs($admin);
+        $this->postJson('/api/print-jobs/'.$job.'/done')->assertOk();
+        $this->assertDatabaseHas('print_jobs', ['id' => $job, 'status' => 'done']);
+    }
+
+    public function test_guest_can_poll_print_status(): void
+    {
+        $this->seed();
+        $this->getJson('/api/events/demo');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
+        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'status-key-1')->postJson('/api/sessions/'.$id.'/print')->assertOk();
+
+        $this->withHeader('X-Session-Token', $token)->getJson('/api/sessions/'.$id.'/print-status')->assertOk()->assertJsonPath('0.status', 'queued');
+    }
+
+    public function test_reports_are_admin_only(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $this->getJson('/api/reports')->assertForbidden();
+        $this->get('/reports')->assertForbidden();
+        $this->post('/logout');
+
+        User::factory()->create(['email' => 'admin@example.com', 'role' => 'admin']);
+        $this->post('/login', ['email' => 'admin@example.com', 'password' => 'password']);
+        $this->getJson('/api/reports')->assertOk();
+        $this->get('/reports')->assertOk();
+    }
+
+    private function openPrintJob(): string
+    {
+        $this->getJson('/api/events/demo');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
+
+        return $this->withHeader('X-Session-Token', $token)
+            ->withHeader('Idempotency-Key', 'job-key-'.Str::random(10))
+            ->postJson('/api/sessions/'.$id.'/print')
+            ->assertOk()
+            ->json('job_id');
+    }
 }

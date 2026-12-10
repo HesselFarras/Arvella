@@ -35,7 +35,7 @@ Route::middleware('auth')->group(function () use ($ownedEvent) {
         return view('operator');
     });
     Route::get('/reports', function () {
-        abort_unless(in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+        abort_unless(auth()->user()->role === 'admin', 403, 'Akses moderation ditolak.');
 
         return view('reports');
     });
@@ -70,18 +70,25 @@ Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::delete('/sessions/{sessionId}', [ApiController::class, 'destroySession']);
     Route::post('/sessions/{sessionId}/interests', [ApiController::class, 'interests']);
     Route::post('/sessions/{sessionId}/print', [ApiController::class, 'print']);
+    Route::get('/sessions/{sessionId}/print-status', [ApiController::class, 'printStatus']);
     Route::get('/events/{eventCode}/metrics', [ApiController::class, 'metrics'])->middleware('auth');
     Route::get('/events/{eventCode}/print-queue', [ApiController::class, 'printQueue'])->middleware('auth');
     Route::post('/print-jobs/{id}/claim', [ApiController::class, 'claimPrintJob'])->middleware('auth');
     Route::post('/print-jobs/{id}/done', [ApiController::class, 'completePrintJob'])->middleware('auth');
     Route::post('/print-jobs/{id}/failed', [ApiController::class, 'failPrintJob'])->middleware('auth');
+    Route::get('/events', [ApiController::class, 'events'])->middleware('auth');
     Route::post('/events', [ApiController::class, 'createEvent'])->middleware('auth');
     Route::put('/events/{eventCode}', [ApiController::class, 'updateEvent'])->middleware('auth');
     Route::get('/reports', [ApiController::class, 'reports'])->middleware('auth');
+    Route::delete('/reports/{id}', [ApiController::class, 'destroyReport'])->middleware('auth');
     Route::get('/events/{eventCode}/qr', [ApiController::class, 'qr'])->middleware('auth');
     Route::get('/events/{eventCode}/booths', [ApiController::class, 'booths'])->middleware('auth');
     Route::post('/events/{eventCode}/booths', [ApiController::class, 'storeBooth'])->middleware('auth');
+    Route::delete('/events/{eventCode}/booths/{id}', [ApiController::class, 'destroyBooth'])->middleware('auth');
     Route::post('/events/{eventCode}/tags', [ApiController::class, 'storeTag'])->middleware('auth');
     Route::delete('/events/{eventCode}/tags/{id}', [ApiController::class, 'destroyTag'])->middleware('auth');
     Route::post('/events/{eventCode}/frame', [ApiController::class, 'storeFrame'])->middleware('auth');
+    Route::get('/events/{eventCode}/frames', [ApiController::class, 'frames'])->middleware('auth');
+    Route::post('/events/{eventCode}/frames/{id}/toggle', [ApiController::class, 'toggleFrame'])->middleware('auth');
+    Route::delete('/events/{eventCode}/frames/{id}', [ApiController::class, 'destroyFrame'])->middleware('auth');
 });

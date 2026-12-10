@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Arvella">
+  <rect width="512" height="512" rx="96" fill="#8c3b1e"/>
+  <path d="M256 96 128 416h64l28-72h116l28 72h64L300 96h-44zm-36 192 36-92 36 92h-72z" fill="#fcf9f3"/>
+  <circle cx="256" cy="72" r="16" fill="#d9f99d"/>
+</svg>

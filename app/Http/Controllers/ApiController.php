@@ -98,9 +98,10 @@ class ApiController extends Controller
     public function frame(string $id)
     {
         $frame = DB::table('event_frames')->where('id', $id)->where('is_active', true)->firstOrFail();
-        abort_unless(Storage::disk('local')->exists($frame->storage_path), 404, 'Frame tidak ditemukan.');
+        $disk = $this->disk();
+        abort_unless(Storage::disk($disk)->exists($frame->storage_path), 404, 'Frame tidak ditemukan.');
 
-        return response()->file(Storage::disk('local')->path($frame->storage_path), ['Cache-Control' => 'private, max-age=300']);
+        return Storage::disk($disk)->response($frame->storage_path, null, ['Cache-Control' => 'private, max-age=300']);
     }
 
     public function bootstrap(string $code): JsonResponse
@@ -136,21 +137,27 @@ class ApiController extends Controller
 
     public function session(Request $request, string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->where(function ($query) use ($code) {
-            $query->where('status', 'live')->orWhere('event_code', $code === 'demo' ? 'demo' : '__none__');
-        })->firstOrFail();
-        if ($code === 'demo' && ($event->status !== 'live' || ($event->ends_at && now()->greaterThan($event->ends_at)))) {
+        $normalized = mb_strtolower($code);
+        $event = DB::table('events')->whereRaw('lower(event_code) = ?', [$normalized])->firstOrFail();
+        abort_unless($normalized === 'demo' || $event->status === 'live', 404, 'Event tidak ditemukan.');
+        if ($normalized === 'demo' && ($event->status !== 'live' || ($event->ends_at && now()->greaterThan($event->ends_at)))) {
             DB::table('events')->where('id', $event->id)->update(['status' => 'live', 'starts_at' => now()->subMinute(), 'ends_at' => now()->addYear(), 'updated_at' => now()]);
             $event = DB::table('events')->find($event->id);
         }
-        abort_if($code !== 'demo' && (($event->starts_at && now()->lessThan($event->starts_at)) || ($event->ends_at && now()->greaterThan($event->ends_at))), 403, 'Event belum dibuka atau sudah selesai.');
+        abort_if($normalized !== 'demo' && (($event->starts_at && now()->lessThan($event->starts_at)) || ($event->ends_at && now()->greaterThan($event->ends_at))), 403, 'Event belum dibuka atau sudah selesai.');
+        $boothId = null;
+        if ($boothCode = $request->input('booth_code')) {
+            $booth = DB::table('booths')->where('event_id', $event->id)->where('qr_code', $boothCode)->first();
+            abort_unless($booth, 422, 'Booth tidak valid.');
+            $boothId = $booth->id;
+        }
         $id = (string) Str::uuid();
         $token = Str::random(64);
         $keep = $request->boolean('consent_retention');
         $expires = $keep
             ? now()->addDays(max(1, (int) $event->retention_days))
             : ($event->ends_at ?: now()->addDay());
-        DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $keep, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'booth_id' => $boothId, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $keep, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
 
         return response()->json(['session_id' => $id, 'session_token' => $token, 'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'live_match_enabled', 'print_limit_per_guest'])]);
     }
@@ -164,9 +171,10 @@ class ApiController extends Controller
 
         $file = $request->file('photo');
         $hash = hash_file('sha256', $file->getRealPath());
-        $path = $file->storeAs('photos', $id.'-'.$hash.'.'.$file->extension(), 'local');
+        $disk = $this->disk();
+        $path = $file->storeAs('photos', $id.'-'.$hash.'.'.$file->extension(), $disk);
         if ($guest->photo_url && $guest->photo_url !== $path) {
-            Storage::disk('local')->delete($guest->photo_url);
+            Storage::disk($disk)->delete($guest->photo_url);
         }
         $frameId = $request->header('X-Frame-Id');
         if ($frameId) {
@@ -190,16 +198,17 @@ class ApiController extends Controller
     {
         $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail();
         abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Foto sudah kedaluwarsa.');
-        abort_unless($guest->photo_url && Storage::disk('local')->exists($guest->photo_url), 404, 'Foto tidak ditemukan.');
+        $disk = $this->disk();
+        abort_unless($guest->photo_url && Storage::disk($disk)->exists($guest->photo_url), 404, 'Foto tidak ditemukan.');
 
-        return response()->file(Storage::disk('local')->path($guest->photo_url), ['Cache-Control' => 'private, max-age=300']);
+        return Storage::disk($disk)->response($guest->photo_url, null, ['Cache-Control' => 'private, max-age=300']);
     }
 
     public function destroySession(Request $request, string $id): JsonResponse
     {
         $guest = $this->sessionOwner($request, $id);
         if ($guest->photo_url) {
-            Storage::disk('local')->delete($guest->photo_url);
+            Storage::disk($this->disk())->delete($guest->photo_url);
         }
         DB::table('guest_sessions')->where('id', $id)->delete();
 
@@ -299,17 +308,45 @@ class ApiController extends Controller
     {
         $event = DB::table('events')->where('event_code', $code)->firstOrFail();
         abort_unless(auth()->check() && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengubah event ini.');
-        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'status' => ['required', 'in:draft,live,ended,archived'], 'print_limit_per_guest' => ['required', 'integer', 'min:1', 'max:10'], 'retention_days' => ['required', 'integer', 'min:1', 'max:365']]);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'status' => ['required', 'in:draft,live,ended,archived'],
+            'print_limit_per_guest' => ['required', 'integer', 'min:1', 'max:10'],
+            'retention_days' => ['required', 'integer', 'min:1', 'max:365'],
+            'live_match_enabled' => ['sometimes', 'boolean'],
+            'starts_at' => ['nullable', 'date'],
+            'ends_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
+        ]);
         DB::table('events')->where('id', $event->id)->update([...$data, 'updated_at' => now()]);
 
         return response()->json(['updated' => true]);
     }
 
+    public function events(): JsonResponse
+    {
+        abort_unless(auth()->check(), 403);
+
+        $query = DB::table('events')->orderByDesc('created_at');
+        if (auth()->user()->role !== 'admin') {
+            $query->where('owner_id', auth()->id());
+        }
+
+        return response()->json($query->get(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled']));
+    }
+
     public function reports(): JsonResponse
     {
-        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true), 403, 'Akses moderation ditolak.');
+        abort_unless(auth()->check() && auth()->user()->role === 'admin', 403, 'Akses moderation ditolak.');
 
         return response()->json(DB::table('duo_reports')->latest()->limit(100)->get());
+    }
+
+    public function destroyReport(int $id): JsonResponse
+    {
+        abort_unless(auth()->check() && auth()->user()->role === 'admin', 403, 'Akses moderation ditolak.');
+        DB::table('duo_reports')->where('id', $id)->delete();
+
+        return response()->json(['deleted' => true]);
     }
 
     public function qr(string $code): JsonResponse
@@ -338,6 +375,14 @@ class ApiController extends Controller
         return response()->json(['id' => $id, 'qr_code' => $qr, 'url' => url("/event/{$code}?booth={$qr}")]);
     }
 
+    public function destroyBooth(string $code, string $id): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+        DB::table('booths')->where('event_id', $event->id)->where('id', $id)->delete();
+
+        return response()->json(['deleted' => true]);
+    }
+
     public function storeTag(Request $request, string $code): JsonResponse
     {
         $event = $this->ownedEvent($code);
@@ -363,11 +408,39 @@ class ApiController extends Controller
     {
         $event = $this->ownedEvent($code);
         $data = $request->validate(['name' => ['nullable', 'string', 'max:80'], 'sponsor_name' => ['nullable', 'string', 'max:100'], 'frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
-        $path = $request->file('frame')->store('frames', 'local');
+        $path = $request->file('frame')->store('frames', $this->disk());
         $id = (string) Str::uuid();
         DB::table('event_frames')->insert(['id' => $id, 'event_id' => $event->id, 'name' => $data['name'] ?? 'Frame '.now()->format('Y-m-d'), 'sponsor_name' => $data['sponsor_name'] ?? null, 'storage_path' => $path, 'created_at' => now(), 'updated_at' => now()]);
 
         return response()->json(['id' => $id, 'created' => true], 201);
+    }
+
+    public function frames(string $code): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+
+        return response()->json(DB::table('event_frames')->where('event_id', $event->id)->orderByDesc('created_at')->get(['id', 'name', 'sponsor_name', 'is_active', 'usage_count']));
+    }
+
+    public function toggleFrame(string $code, string $id): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+        $frame = DB::table('event_frames')->where('event_id', $event->id)->where('id', $id)->firstOrFail();
+        DB::table('event_frames')->where('id', $frame->id)->update(['is_active' => ! $frame->is_active, 'updated_at' => now()]);
+
+        return response()->json(['is_active' => ! $frame->is_active]);
+    }
+
+    public function destroyFrame(string $code, string $id): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+        $frame = DB::table('event_frames')->where('event_id', $event->id)->where('id', $id)->first();
+        if ($frame) {
+            Storage::disk($this->disk())->delete($frame->storage_path);
+            DB::table('event_frames')->where('id', $frame->id)->delete();
+        }
+
+        return response()->json(['deleted' => true]);
     }
 
     private function sessionOwner(Request $request, string $id): object
@@ -392,12 +465,17 @@ class ApiController extends Controller
         return $event;
     }
 
-    public function printQueue(string $code): JsonResponse
+    public function printQueue(Request $request, string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = DB::table('events')->whereRaw('lower(event_code) = ?', [mb_strtolower($code)])->firstOrFail();
         $user = auth()->user();
         abort_unless($user && (in_array($user->role, ['admin', 'operator'], true) || ($user->role === 'organizer' && $event->owner_id === $user->id)), 403, 'Akses print queue ditolak.');
-        $jobs = DB::table('print_jobs')->where('print_jobs.event_id', $event->id)->whereIn('print_jobs.status', ['queued', 'printing'])->orderBy('print_jobs.created_at')->get(['print_jobs.id', 'print_jobs.guest_id', 'print_jobs.status', 'print_jobs.attempts', 'print_jobs.error_message', 'print_jobs.created_at']);
+        $history = $request->boolean('history');
+        $jobs = DB::table('print_jobs')->where('print_jobs.event_id', $event->id)
+            ->whereIn('print_jobs.status', $history ? ['done', 'failed'] : ['queued', 'printing'])
+            ->orderBy('print_jobs.created_at', $history ? 'desc' : 'asc')
+            ->limit($history ? 20 : 100)
+            ->get(['print_jobs.id', 'print_jobs.guest_id', 'print_jobs.status', 'print_jobs.attempts', 'print_jobs.error_message', 'print_jobs.created_at']);
 
         return response()->json($jobs->map(function ($job) {
             $job->photo_url = URL::temporarySignedRoute('sessions.photo', now()->addMinutes(30), ['sessionId' => $job->guest_id]);
@@ -425,10 +503,19 @@ class ApiController extends Controller
         abort_unless(auth()->check() && (in_array(auth()->user()->role, ['admin', 'operator'], true) || ($event->owner_id === auth()->id() && auth()->user()->role === 'organizer')), 403, 'Akses print job ditolak.');
         abort_unless($job->status === 'printing', 409, 'Job belum diambil.');
         abort_unless($job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
-        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'printing')->where('claimed_by', auth()->id())->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
+        $updated = DB::table('print_jobs')->where('id', $id)->where('status', 'printing')
+            ->when(auth()->user()->role !== 'admin', fn ($query) => $query->where('claimed_by', auth()->id()))
+            ->update(['status' => 'done', 'printed_at' => now(), 'updated_at' => now()]);
         abort_if(! $updated, 409, 'Job sudah berubah.');
 
         return response()->json(['status' => 'done']);
+    }
+
+    public function printStatus(Request $request, string $id): JsonResponse
+    {
+        $guest = $this->sessionOwner($request, $id);
+
+        return response()->json(DB::table('print_jobs')->where('guest_id', $guest->id)->latest()->limit(5)->get(['id', 'status', 'attempts', 'error_message', 'created_at', 'printed_at']));
     }
 
     public function failPrintJob(Request $request, string $id): JsonResponse
@@ -439,9 +526,14 @@ class ApiController extends Controller
         abort_unless(in_array($job->status, ['printing', 'queued'], true), 409, 'Job tidak dapat digagalkan.');
         abort_unless($job->status === 'queued' || $job->claimed_by === auth()->id() || auth()->user()->role === 'admin', 403, 'Job diambil operator lain.');
         $data = $request->validate(['error_message' => ['required', 'string', 'max:500']]);
+        if ($job->status === 'queued') {
+            DB::table('print_jobs')->where('id', $id)->update(['status' => 'failed', 'claimed_by' => null, 'claimed_at' => null, 'error_message' => $data['error_message'], 'updated_at' => now()]);
+
+            return response()->json(['status' => 'failed']);
+        }
         $attempts = $job->attempts + 1;
         $status = $attempts >= 3 ? 'failed' : 'queued';
-        DB::table('print_jobs')->where('id', $id)->update(['status' => $status, 'attempts' => $attempts, 'claimed_by' => null, 'error_message' => $data['error_message'], 'updated_at' => now()]);
+        DB::table('print_jobs')->where('id', $id)->update(['status' => $status, 'attempts' => $attempts, 'claimed_by' => null, 'claimed_at' => null, 'error_message' => $data['error_message'], 'updated_at' => now()]);
 
         return response()->json(['status' => $status]);
     }
@@ -459,6 +551,11 @@ class ApiController extends Controller
         $event = $this->ownedEvent($code);
         $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
 
-        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'print_limit_per_guest', 'retention_days']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled', 'print_limit_per_guest', 'retention_days']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+    }
+
+    private function disk(): string
+    {
+        return config('filesystems.default', 'local');
     }
 }

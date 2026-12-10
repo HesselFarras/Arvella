@@ -36,9 +36,9 @@ return [
     ],
 
     'turn' => [
-        'url' => env('TURN_URL'),
-        'username' => env('TURN_USERNAME'),
-        'credential' => env('TURN_CREDENTIAL'),
+        'url' => env('TURN_SERVER_URL', env('TURN_URL')),
+        'username' => env('TURN_SERVER_USERNAME', env('TURN_USERNAME')),
+        'credential' => env('TURN_SERVER_PASSWORD', env('TURN_CREDENTIAL')),
     ],
 
 ];

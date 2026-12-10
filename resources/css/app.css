@@ -240,11 +240,6 @@ body.figma-screen, body.classic-flow { background:#f4f3ef; color:#242422; }
 /* Result */
 .classic-flow #result-step { margin-top:44px; }
 .classic-flow #result-step::before { content:'04  /  FRESHLY PRINTED'; display:block; margin-bottom:28px; text-align:right; color:#696963; font:12px ui-monospace,SFMono-Regular,monospace; }
-.classic-flow #result-title::after { content:'Fresh from the booth.'; display:block; }
-.classic-flow #result-title { font-size:0 !important; }
-.classic-flow #result-title::after { font:400 35px/1.2 Georgia,'Times New Roman',serif; letter-spacing:-.045em; }
-.classic-flow #result-copy { font-size:0; }
-.classic-flow #result-copy::after { content:'Empat pose, satu cerita. Ini punya kamu.'; font-size:16px; }
 .classic-flow #result-step .photo-editorial::after { content:'Dekorasi & simpan versi kamu sendiri.'; display:block; margin-top:20px; color:#696963; text-align:center; font-size:14px; }
 .classic-flow #download-photo { background:#242422 !important; color:#f4f3ef !important; }
 .classic-flow #print-btn, .classic-flow #delete-session { background:#f4f3ef !important; color:#242422 !important; border:2px solid #cecec7; }

@@ -23,3 +23,5 @@ export function escPosRaster(imageData) {
     for (let y = 0; y < imageData.height; y++) for (let x = 0; x < widthBytes * 8; x += 8) { let byte = 0; for (let bit = 0; bit < 8; bit++) if (x + bit < imageData.width && imageData.data[(y * imageData.width + x + bit) * 4] < 128) byte |= 128 >> bit; bytes.push(byte); }
     return new Uint8Array(bytes);
 }
+
+if (typeof window !== 'undefined') window.ArvellaThermal = { grayscale, dither, escPosRaster };

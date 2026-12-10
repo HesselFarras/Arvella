@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="id">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">@vite(['resources/css/app.css','resources/js/app.js'])<title>Login — Arvella</title></head>
+<head><link rel="manifest" href="/manifest.webmanifest"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">@vite(['resources/css/app.css','resources/js/app.js'])<title>Login — Arvella</title></head>
 <body class="min-h-screen bg-[#fcf9f3] text-[#241e1a]">
 <main class="mx-auto flex min-h-screen max-w-md items-center px-5">
 <form method="POST" action="/login" class="w-full border border-[#e3d8c8] bg-[#fffdf9] p-7 shadow-sm">

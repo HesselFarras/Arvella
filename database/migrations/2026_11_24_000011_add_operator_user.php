@@ -7,6 +7,9 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (app()->environment('production')) {
+            return;
+        }
         DB::table('users')->insertOrIgnore([
             'name' => 'Arvella Print Operator',
             'email' => 'operator@example.com',

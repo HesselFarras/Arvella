@@ -1,5 +1,5 @@
 const CACHE = 'arvella-shell-v2';
-const ASSETS = ['/', '/manifest.webmanifest'];
+const ASSETS = ['/', '/start', '/booth', '/manifest.webmanifest', '/icons/arvella.svg'];
 
 self.addEventListener('install', (event) => {
     event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
