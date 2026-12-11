@@ -302,10 +302,156 @@ class ApiFlowTest extends TestCase
         $this->get('/reports')->assertForbidden();
         $this->post('/logout');
 
-        User::factory()->create(['email' => 'admin@example.com', 'role' => 'admin']);
         $this->post('/login', ['email' => 'admin@example.com', 'password' => 'password']);
         $this->getJson('/api/reports')->assertOk();
         $this->get('/reports')->assertOk();
+    }
+
+    public function test_anonymous_metrics_aggregate_daily_without_personal_data(): void
+    {
+        $this->getJson('/api/events/demo');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $headers = ['X-Session-Token' => $token];
+        $payload = ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'demo', 'session_id' => $id];
+        $this->withHeaders($headers)->postJson('/api/metrics', [...$payload, 'strip_id' => 'strip-a'])->assertCreated();
+        $this->withHeaders($headers)->postJson('/api/metrics', [...$payload, 'strip_id' => 'strip-b'])->assertCreated();
+        $this->withHeaders($headers)->postJson('/api/metrics', ['metric_type' => 'strip_downloaded', 'mode' => 'single', 'event_code' => 'demo', 'session_id' => $id])->assertCreated();
+
+        $this->assertDatabaseHas('session_metrics', ['metric_type' => 'strip_completed', 'metric_count' => 2, 'scope' => 'event']);
+        $this->assertDatabaseHas('session_metrics', ['metric_type' => 'strip_downloaded', 'metric_count' => 1]);
+        $this->assertArrayNotHasKey('guest_id', (array) DB::table('session_metrics')->first());
+        $this->postJson('/api/metrics', ['metric_type' => 'match_formed', 'mode' => 'radar_match'])->assertUnprocessable();
+        $this->withHeaders($headers)->postJson('/api/metrics', ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'not-real', 'session_id' => $id])->assertNotFound();
+    }
+
+    public function test_metrics_api_shows_anonymous_totals_only_to_owner(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $this->postJson('/api/events', ['name' => 'Metric Event', 'event_code' => 'metric-event'])->assertCreated();
+        $this->putJson('/api/events/metric-event', ['name' => 'Metric Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7])->assertOk();
+        $session = $this->postJson('/api/events/metric-event/sessions', ['mode' => 'single']);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/metrics', ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'metric-event', 'session_id' => $id])->assertCreated();
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/metrics', ['metric_type' => 'strip_downloaded', 'mode' => 'single', 'event_code' => 'metric-event', 'session_id' => $id])->assertCreated();
+        $this->getJson('/api/events/metric-event/metrics')->assertOk()
+            ->assertJsonPath('analytics.strip_completed', 1)
+            ->assertJsonPath('analytics.strip_downloaded', 1)
+            ->assertJsonPath('analytics.match_formed', 0);
+        $this->post('/logout');
+
+        User::factory()->create(['email' => 'other@example.com', 'role' => 'organizer']);
+        $this->post('/login', ['email' => 'other@example.com', 'password' => 'password']);
+        $this->getJson('/api/events/metric-event/metrics')->assertForbidden();
+    }
+
+    public function test_match_metric_is_recorded_once_by_server_and_requires_session(): void
+    {
+        $this->getJson('/api/events/demo');
+        $open = fn () => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false]);
+        $a = $open();
+        $b = $open();
+        $tag = DB::table('interest_tags')->value('id');
+        $this->withHeader('X-Session-Token', $a->json('session_token'))->postJson('/api/sessions/'.$a->json('session_id').'/interests', ['tag_ids' => [$tag]])->assertOk();
+        $this->withHeader('X-Session-Token', $b->json('session_token'))->postJson('/api/sessions/'.$b->json('session_id').'/interests', ['tag_ids' => [$tag]])->assertOk();
+        $this->assertSame(1, (int) DB::table('match_logs')->count());
+        $this->assertSame(1, (int) DB::table('session_metrics')->where('metric_type', 'match_formed')->sum('metric_count'));
+
+        $payload = ['metric_type' => 'match_formed', 'mode' => 'radar_match', 'event_code' => 'demo', 'session_id' => $a->json('session_id')];
+        $this->withHeader('X-Session-Token', $a->json('session_token'))->postJson('/api/metrics', $payload)->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame(1, (int) DB::table('session_metrics')->where('metric_type', 'match_formed')->sum('metric_count'));
+        $this->postJson('/api/metrics', ['metric_type' => 'strip_downloaded', 'mode' => 'single', 'event_code' => 'demo'])->assertUnprocessable();
+    }
+
+    public function test_new_event_exposes_three_enabled_modes(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $this->postJson('/api/events', ['name' => 'Modes Event', 'event_code' => 'modes-event'])->assertCreated();
+        $this->getJson('/api/events/modes-event')->assertOk()
+            ->assertJsonPath('event.enable_single', 1)
+            ->assertJsonPath('event.enable_invite', 1)
+            ->assertJsonPath('event.enable_radar', 1);
+    }
+
+    public function test_frame_upload_rejects_wrong_dimensions_and_bad_type(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $code = $this->postJson('/api/events', ['name' => 'Frame Event', 'event_code' => 'frame-event'])->json('event_code');
+
+        $this->postJson("/api/events/{$code}/frame", ['frame' => UploadedFile::fake()->image('small.png', 320, 320)])
+            ->assertUnprocessable()->assertJsonPath('message', 'Sisi terpanjang frame harus 600–4000 px.');
+        $this->postJson("/api/events/{$code}/frame", ['frame' => UploadedFile::fake()->image('photo.jpg', 800, 800)])
+            ->assertUnprocessable();
+    }
+
+    public function test_frame_upload_accepts_transparent_png_with_valid_size(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $code = $this->postJson('/api/events', ['name' => 'Alpha Event', 'event_code' => 'alpha-event'])->json('event_code');
+        $image = imagecreatetruecolor(800, 800);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+        imagefill($image, 0, 0, imagecolorallocatealpha($image, 0, 0, 0, 127));
+        ob_start();
+        imagepng($image);
+        $png = ob_get_clean();
+        imagedestroy($image);
+
+        $this->postJson("/api/events/{$code}/frame", ['frame' => UploadedFile::fake()->createWithContent('frame.png', $png)])
+            ->assertCreated()->assertJsonPath('created', true);
+    }
+
+    public function test_sponsor_logo_is_stored_and_served_for_owner_event(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $code = $this->postJson('/api/events', ['name' => 'Sponsor Event', 'event_code' => 'sponsor-event'])->json('event_code');
+
+        $this->postJson("/api/events/{$code}/sponsor-logo", ['logo' => UploadedFile::fake()->image('logo.png', 200, 100)])
+            ->assertCreated()->assertJsonPath('url', fn ($url) => str_ends_with($url, "/api/events/{$code}/sponsor-logo"));
+        $this->assertNotNull(DB::table('events')->where('event_code', $code)->value('sponsor_logo_path'));
+        $this->get("/api/events/{$code}/sponsor-logo")->assertOk();
+    }
+
+    public function test_qr_endpoint_returns_local_event_url_without_third_party_image(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $code = $this->postJson('/api/events', ['name' => 'QR Event', 'event_code' => 'qr-event'])->json('event_code');
+
+        $this->getJson("/api/events/{$code}/qr")->assertOk()
+            ->assertJsonPath('url', url('/event/qr-event'))
+            ->assertJsonMissingPath('qr_url');
+    }
+
+    public function test_disabled_event_mode_rejects_new_session(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $code = $this->postJson('/api/events', ['name' => 'Mode Event', 'event_code' => 'mode-event'])->json('event_code');
+        $this->putJson("/api/events/{$code}", ['name' => 'Mode Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7, 'enable_radar' => false])->assertOk();
+
+        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'radar_match'])->assertForbidden();
+        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'single'])->assertOk();
+    }
+
+    public function test_strip_completed_metric_is_deduplicated_per_session(): void
+    {
+        $this->getJson('/api/events/demo');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
+        $token = $session->json('session_token');
+        $payload = ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'demo', 'session_id' => $id];
+
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/metrics', $payload)->assertCreated()->assertJsonMissing(['duplicate' => true]);
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/metrics', $payload)->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame(1, (int) DB::table('session_metrics')->where('metric_type', 'strip_completed')->sum('metric_count'));
     }
 
     private function openPrintJob(): string

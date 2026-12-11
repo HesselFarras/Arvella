@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Event;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -129,14 +131,16 @@ class ApiController extends Controller
     private function publicEvent(object $event): array
     {
         return [
-            'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled', 'print_limit_per_guest']),
+            'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled', 'print_limit_per_guest', 'enable_single', 'enable_invite', 'enable_radar']),
             'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get(['id', 'tag_name']),
             'frames' => DB::table('event_frames')->where('event_id', $event->id)->where('is_active', true)->get(['id', 'name', 'sponsor_name']),
+            'sponsor_logo_url' => $event->sponsor_logo_path ? url('/api/events/'.$event->event_code.'/sponsor-logo') : null,
         ];
     }
 
     public function session(Request $request, string $code): JsonResponse
     {
+        $data = $request->validate(['mode' => ['nullable', 'in:single,invite,radar_match']]);
         $normalized = mb_strtolower($code);
         $event = DB::table('events')->whereRaw('lower(event_code) = ?', [$normalized])->firstOrFail();
         abort_unless($normalized === 'demo' || $event->status === 'live', 404, 'Event tidak ditemukan.');
@@ -145,6 +149,10 @@ class ApiController extends Controller
             $event = DB::table('events')->find($event->id);
         }
         abort_if($normalized !== 'demo' && (($event->starts_at && now()->lessThan($event->starts_at)) || ($event->ends_at && now()->greaterThan($event->ends_at))), 403, 'Event belum dibuka atau sudah selesai.');
+        if (! empty($data['mode'])) {
+            $flag = ['single' => 'enable_single', 'invite' => 'enable_invite', 'radar_match' => 'enable_radar'][$data['mode']];
+            abort_unless($event->{$flag}, 403, 'Mode tidak aktif untuk event ini.');
+        }
         $boothId = null;
         if ($boothCode = $request->input('booth_code')) {
             $booth = DB::table('booths')->where('event_id', $event->id)->where('qr_code', $boothCode)->first();
@@ -159,7 +167,7 @@ class ApiController extends Controller
             : ($event->ends_at ?: now()->addDay());
         DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'booth_id' => $boothId, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $keep, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
 
-        return response()->json(['session_id' => $id, 'session_token' => $token, 'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'live_match_enabled', 'print_limit_per_guest'])]);
+        return response()->json(['session_id' => $id, 'session_token' => $token, 'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'live_match_enabled', 'print_limit_per_guest', 'enable_single', 'enable_invite', 'enable_radar'])]);
     }
 
     public function photo(Request $request, string $id): JsonResponse
@@ -253,7 +261,9 @@ class ApiController extends Controller
             $b = max($id, $candidate->id);
             $exists = DB::table('match_logs')->where('event_id', $guest->event_id)->where('guest_a', $a)->where('guest_b', $b)->exists();
             if (! $exists) {
-                DB::table('match_logs')->insert(['id' => (string) Str::uuid(), 'event_id' => $guest->event_id, 'guest_a' => $a, 'guest_b' => $b, 'shared_tag_count' => $shared->count(), 'matched_at' => now()]);
+                $matchId = (string) Str::uuid();
+                DB::table('match_logs')->insert(['id' => $matchId, 'event_id' => $guest->event_id, 'guest_a' => $a, 'guest_b' => $b, 'shared_tag_count' => $shared->count(), 'matched_at' => now()]);
+                $this->recordMatchMetric($guest->event_id, $matchId);
             }
             $results[] = ['guest_id' => $candidate->id, 'shared_tag_count' => $shared->count(), 'score' => round($shared->count() / $union, 2)];
         }
@@ -306,17 +316,26 @@ class ApiController extends Controller
 
     public function updateEvent(Request $request, string $code): JsonResponse
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
-        abort_unless(auth()->check() && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengubah event ini.');
+        $event = Event::where('event_code', $code)->firstOrFail();
+        Gate::authorize('update', $event);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'status' => ['required', 'in:draft,live,ended,archived'],
             'print_limit_per_guest' => ['required', 'integer', 'min:1', 'max:10'],
             'retention_days' => ['required', 'integer', 'min:1', 'max:365'],
             'live_match_enabled' => ['sometimes', 'boolean'],
+            'enable_single' => ['sometimes', 'boolean'],
+            'enable_invite' => ['sometimes', 'boolean'],
+            'enable_radar' => ['sometimes', 'boolean'],
             'starts_at' => ['nullable', 'date'],
-            'ends_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
+            'ends_at' => ['nullable', 'date', 'after:starts_at'],
         ]);
+        $modes = [
+            'enable_single' => $data['enable_single'] ?? $event->enable_single,
+            'enable_invite' => $data['enable_invite'] ?? $event->enable_invite,
+            'enable_radar' => $data['enable_radar'] ?? $event->enable_radar,
+        ];
+        abort_if(! $modes['enable_single'] && ! $modes['enable_invite'] && ! $modes['enable_radar'], 422, 'Minimal satu mode event harus aktif.');
         DB::table('events')->where('id', $event->id)->update([...$data, 'updated_at' => now()]);
 
         return response()->json(['updated' => true]);
@@ -326,12 +345,7 @@ class ApiController extends Controller
     {
         abort_unless(auth()->check(), 403);
 
-        $query = DB::table('events')->orderByDesc('created_at');
-        if (auth()->user()->role !== 'admin') {
-            $query->where('owner_id', auth()->id());
-        }
-
-        return response()->json($query->get(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled']));
+        return response()->json(DB::table('events')->where('owner_id', auth()->id())->orderByDesc('created_at')->get(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled']));
     }
 
     public function reports(): JsonResponse
@@ -354,7 +368,7 @@ class ApiController extends Controller
         $event = $this->ownedEvent($code);
         $url = url('/event/'.$event->event_code);
 
-        return response()->json(['event_code' => $event->event_code, 'url' => $url, 'qr_url' => 'https://api.qrserver.com/v1/create-qr-code/?size=600x600&data='.urlencode($url)]);
+        return response()->json(['event_code' => $event->event_code, 'url' => $url]);
     }
 
     public function booths(string $code): JsonResponse
@@ -407,8 +421,14 @@ class ApiController extends Controller
     public function storeFrame(Request $request, string $code): JsonResponse
     {
         $event = $this->ownedEvent($code);
-        $data = $request->validate(['name' => ['nullable', 'string', 'max:80'], 'sponsor_name' => ['nullable', 'string', 'max:100'], 'frame' => ['required', 'image', 'mimes:png', 'max:2048']]);
-        $path = $request->file('frame')->store('frames', $this->disk());
+        $data = $request->validate(['name' => ['nullable', 'string', 'max:80'], 'sponsor_name' => ['nullable', 'string', 'max:100'], 'frame' => ['required', 'image', 'mimes:png', 'max:5120']]);
+        $file = $request->file('frame');
+        $size = @getimagesize($file->getRealPath());
+        abort_unless($size && $size[2] === IMAGETYPE_PNG, 422, 'Frame harus PNG valid.');
+        [$width, $height] = $size;
+        abort_if(max($width, $height) < 600 || max($width, $height) > 4000, 422, 'Sisi terpanjang frame harus 600–4000 px.');
+        abort_unless($this->pngHasTransparency($file->getRealPath(), $width, $height), 422, 'Frame PNG harus memiliki kanal alpha/area transparan.');
+        $path = $file->store('frames', $this->disk());
         $id = (string) Str::uuid();
         DB::table('event_frames')->insert(['id' => $id, 'event_id' => $event->id, 'name' => $data['name'] ?? 'Frame '.now()->format('Y-m-d'), 'sponsor_name' => $data['sponsor_name'] ?? null, 'storage_path' => $path, 'created_at' => now(), 'updated_at' => now()]);
 
@@ -457,10 +477,10 @@ class ApiController extends Controller
         abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Sesi sudah kedaluwarsa.');
     }
 
-    private function ownedEvent(string $code): object
+    private function ownedEvent(string $code): Event
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
-        abort_unless(auth()->check() && in_array(auth()->user()->role, ['admin', 'organizer'], true) && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+        $event = Event::where('event_code', $code)->firstOrFail();
+        Gate::authorize('view', $event);
 
         return $event;
     }
@@ -538,10 +558,10 @@ class ApiController extends Controller
         return response()->json(['status' => $status]);
     }
 
-    private function ownedEventById(string $id): object
+    private function ownedEventById(string $id): Event
     {
-        $event = DB::table('events')->where('id', $id)->firstOrFail();
-        abort_unless(auth()->check() && $event->owner_id === auth()->id(), 403, 'Tidak berwenang mengakses event ini.');
+        $event = Event::findOrFail($id);
+        Gate::authorize('view', $event);
 
         return $event;
     }
@@ -551,7 +571,134 @@ class ApiController extends Controller
         $event = $this->ownedEvent($code);
         $query = fn ($table) => DB::table($table)->where('event_id', $event->id);
 
-        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled', 'print_limit_per_guest', 'retention_days']), 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+        $metric = fn (string $type) => (int) DB::table('session_metrics')->where('event_id', $event->id)->where('recorded_date', now()->toDateString())->where('metric_type', $type)->sum('metric_count');
+
+        return response()->json(['event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'starts_at', 'ends_at', 'live_match_enabled', 'enable_single', 'enable_invite', 'enable_radar', 'print_limit_per_guest', 'retention_days']), 'analytics' => ['strip_completed' => $metric('strip_completed'), 'match_formed' => $metric('match_formed'), 'strip_downloaded' => $metric('strip_downloaded')], 'guests' => $query('guest_sessions')->count(), 'photos' => $query('guest_sessions')->whereNotNull('photo_url')->count(), 'matches' => $query('match_logs')->count(), 'prints' => $query('print_jobs')->where('status', 'done')->count(), 'queued_prints' => $query('print_jobs')->where('status', 'queued')->count(), 'frames' => $query('event_frames')->select('name', 'sponsor_name', 'usage_count')->orderByDesc('usage_count')->get()]);
+    }
+
+    public function metric(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'metric_type' => ['required', 'in:strip_completed,match_formed,strip_downloaded'],
+            'mode' => ['required', 'in:single,invite,radar_match'],
+            'event_code' => ['nullable', 'string', 'max:40'],
+            'session_id' => ['nullable', 'uuid'],
+            'strip_id' => ['nullable', 'string', 'max:60'],
+        ]);
+        $eventId = null;
+        $scope = 'global';
+        if (! empty($data['event_code'])) {
+            $event = DB::table('events')->whereRaw('lower(event_code) = ?', [mb_strtolower($data['event_code'])])->first();
+            abort_unless($event, 404, 'Event tidak ditemukan.');
+            $eventId = $event->id;
+            $scope = 'event';
+        }
+        if (! empty($data['session_id'])) {
+            $guest = $this->sessionOwner($request, $data['session_id']);
+            abort_unless($eventId === null || $guest->event_id === $eventId, 422, 'Sesi tidak cocok dengan event.');
+            $eventId = $guest->event_id;
+            $scope = 'event';
+        }
+        if ($data['metric_type'] === 'match_formed') {
+            abort_if(empty($data['session_id']) || $eventId === null, 422, 'Sesi event wajib untuk metrik match.');
+            $match = DB::table('match_logs')->where('event_id', $eventId)
+                ->where(fn ($query) => $query->where('guest_a', $data['session_id'])->orWhere('guest_b', $data['session_id']))
+                ->orderByDesc('matched_at')->first();
+            abort_unless($match, 422, 'Match tidak ditemukan untuk sesi ini.');
+            $inserted = DB::table('metric_events')->insertOrIgnore(['id' => (string) Str::uuid(), 'dedup_key' => 'match:'.$match->id, 'created_at' => now()]);
+            if (! $inserted) {
+                return response()->json(['recorded' => true, 'duplicate' => true]);
+            }
+            $this->incrementMetric($eventId, 'event', 'radar_match', 'match_formed');
+
+            return response()->json(['recorded' => true], 201);
+        }
+        abort_if($eventId !== null && empty($data['session_id']), 422, 'Sesi wajib untuk metrik event.');
+        if ($data['metric_type'] === 'strip_completed' && ! empty($data['session_id'])) {
+            $dedupKey = 'strip:'.$data['session_id'].(! empty($data['strip_id']) ? ':'.$data['strip_id'] : '');
+            $inserted = DB::table('metric_events')->insertOrIgnore(['id' => (string) Str::uuid(), 'dedup_key' => mb_substr($dedupKey, 0, 120), 'created_at' => now()]);
+            if (! $inserted) {
+                return response()->json(['recorded' => true, 'duplicate' => true]);
+            }
+        }
+        $this->incrementMetric($eventId, $scope, $data['mode'], $data['metric_type']);
+
+        return response()->json(['recorded' => true], 201);
+    }
+
+    public function storeSponsorLogo(Request $request, string $code): JsonResponse
+    {
+        $event = $this->ownedEvent($code);
+        $request->validate(['logo' => ['required', 'image', 'mimes:png,webp', 'max:2048']]);
+        $disk = $this->disk();
+        $path = $request->file('logo')->store('sponsors', $disk);
+        if ($event->sponsor_logo_path) {
+            Storage::disk($disk)->delete($event->sponsor_logo_path);
+        }
+        DB::table('events')->where('id', $event->id)->update(['sponsor_logo_path' => $path, 'updated_at' => now()]);
+
+        return response()->json(['url' => url('/api/events/'.$event->event_code.'/sponsor-logo')], 201);
+    }
+
+    public function sponsorLogo(string $code)
+    {
+        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $disk = $this->disk();
+        abort_unless($event->sponsor_logo_path && Storage::disk($disk)->exists($event->sponsor_logo_path), 404, 'Logo sponsor tidak ditemukan.');
+
+        return Storage::disk($disk)->response($event->sponsor_logo_path, null, ['Access-Control-Allow-Origin' => '*', 'Cache-Control' => 'public, max-age=300']);
+    }
+
+    private function pngHasTransparency(string $path, int $width, int $height): bool
+    {
+        $image = @imagecreatefrompng($path);
+        if (! $image) {
+            return false;
+        }
+        if (imagecolortransparent($image) >= 0) {
+            imagedestroy($image);
+
+            return true;
+        }
+        $step = max(1, (int) floor(max($width, $height) / 100));
+        $found = false;
+        for ($x = 0; $x < $width && ! $found; $x += $step) {
+            for ($y = 0; $y < $height; $y += $step) {
+                if (((imagecolorat($image, $x, $y) >> 24) & 0x7F) > 0) {
+                    $found = true;
+                    break;
+                }
+            }
+        }
+        imagedestroy($image);
+
+        return $found;
+    }
+
+    private function recordMatchMetric(string $eventId, string $matchId): void
+    {
+        $inserted = DB::table('metric_events')->insertOrIgnore(['id' => (string) Str::uuid(), 'dedup_key' => 'match:'.$matchId, 'created_at' => now()]);
+        if ($inserted) {
+            $this->incrementMetric($eventId, 'event', 'radar_match', 'match_formed');
+        }
+    }
+
+    private function incrementMetric(?string $eventId, string $scope, string $mode, string $metricType): void
+    {
+        DB::transaction(function () use ($eventId, $scope, $mode, $metricType): void {
+            $query = DB::table('session_metrics')
+                ->where('event_id', $eventId)
+                ->where('scope', $scope)
+                ->where('mode', $mode)
+                ->where('metric_type', $metricType)
+                ->where('recorded_date', now()->toDateString());
+            $row = (clone $query)->lockForUpdate()->first();
+            if ($row) {
+                DB::table('session_metrics')->where('id', $row->id)->increment('metric_count');
+            } else {
+                DB::table('session_metrics')->insert(['id' => (string) Str::uuid(), 'event_id' => $eventId, 'scope' => $scope, 'mode' => $mode, 'metric_type' => $metricType, 'metric_count' => 1, 'recorded_date' => now()->toDateString(), 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
     }
 
     private function disk(): string
