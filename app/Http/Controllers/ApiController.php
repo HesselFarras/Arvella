@@ -43,6 +43,16 @@ class ApiController extends Controller
             if ($data['role'] === 'host') {
                 $key = $request->header('X-Duo-Host-Key');
                 abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
+            } else {
+                $key = $request->header('X-Duo-Guest-Key');
+                abort_unless($key, 403, 'Guest key tidak valid.');
+                $guestHash = hash('sha256', $key);
+                abort_if($room->status === 'full' && $room->guest_key_hash !== $guestHash, 409, 'Ruang sudah penuh.');
+                if (! $room->guest_key_hash) {
+                    DB::table('duo_rooms')->where('id', $room->id)->update(['guest_key_hash' => $guestHash, 'status' => 'full']);
+                } else {
+                    abort_unless(hash_equals($room->guest_key_hash, $guestHash), 409, 'Ruang sudah penuh.');
+                }
             }
             $column = $data['role'] === 'host' ? 'host_signal' : 'guest_signal';
             $name = $data['role'] === 'host' ? 'host_name' : 'guest_name';
@@ -66,9 +76,9 @@ class ApiController extends Controller
 
     public function reportDuo(Request $request, string $token): JsonResponse
     {
-        $data = $request->validate(['reason' => ['required', 'string', 'max:500'], 'reporter_name' => ['nullable', 'string', 'max:40']]);
+        $data = $request->validate(['reason' => ['required', 'in:harassment,nudity,spam,underage,other'], 'reporter_name' => ['nullable', 'string', 'max:40']]);
         DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
-        DB::table('duo_reports')->insert(['room_token' => $token, 'reason' => $data['reason'], 'reporter_name' => $data['reporter_name'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('duo_reports')->insert(['room_token' => $token, 'reason' => $data['reason'], 'reason_code' => $data['reason'], 'reporter_name' => $data['reporter_name'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
 
         return response()->json(['reported' => true], 201);
     }
