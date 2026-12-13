@@ -32,6 +32,10 @@
       "dest": "/public/storage/$1"
     },
     {
+      "src": "/(sw.js|manifest.webmanifest)",
+      "dest": "/public/$1"
+    },
+    {
       "src": "/assets/(.*)",
       "dest": "/public/assets/$1"
     },
