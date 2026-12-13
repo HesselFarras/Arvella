@@ -150,7 +150,10 @@ class ApiController extends Controller
 
     public function session(Request $request, string $code): JsonResponse
     {
-        $data = $request->validate(['mode' => ['nullable', 'in:single,invite,radar_match']]);
+        $data = $request->validate([
+            'mode' => ['nullable', 'in:single,invite,radar_match'],
+            'display_name' => ['nullable', 'string', 'max:40'],
+        ]);
         $normalized = mb_strtolower($code);
         $event = DB::table('events')->whereRaw('lower(event_code) = ?', [$normalized])->firstOrFail();
         abort_unless($normalized === 'demo' || $event->status === 'live', 404, 'Event tidak ditemukan.');
@@ -175,9 +178,10 @@ class ApiController extends Controller
         $expires = $keep
             ? now()->addDays(max(1, (int) $event->retention_days))
             : ($event->ends_at ?: now()->addDay());
-        DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'booth_id' => $boothId, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $keep, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
+        $displayName = $data['display_name'] ?? $request->input('display_name', 'Guest');
+        DB::table('guest_sessions')->insert(['id' => $id, 'session_token_hash' => hash('sha256', $token), 'event_id' => $event->id, 'display_name' => $displayName, 'booth_id' => $boothId, 'consent_public_display' => $request->boolean('consent_public_display'), 'consent_retention' => $keep, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
 
-        return response()->json(['session_id' => $id, 'session_token' => $token, 'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'live_match_enabled', 'print_limit_per_guest', 'enable_single', 'enable_invite', 'enable_radar'])]);
+        return response()->json(['session_id' => $id, 'session_token' => $token, 'display_name' => $displayName, 'event' => collect($event)->only(['id', 'name', 'event_code', 'status', 'live_match_enabled', 'print_limit_per_guest', 'enable_single', 'enable_invite', 'enable_radar'])]);
     }
 
     public function photo(Request $request, string $id): JsonResponse
@@ -280,6 +284,309 @@ class ApiController extends Controller
         usort($results, fn (array $a, array $b) => [$b['shared_tag_count'], $b['score']] <=> [$a['shared_tag_count'], $a['score']]);
 
         return array_slice($results, 0, 3);
+    }
+
+    public function radarCandidates(Request $request): JsonResponse
+    {
+        $guest = $this->currentGuest($request);
+        $this->openSession($guest);
+
+        $cutoff = now()->subHours(2);
+        DB::table('match_requests')
+            ->where('status', 'pending')
+            ->where('expires_at', '<', now())
+            ->update(['status' => 'expired', 'responded_at' => now(), 'updated_at' => now()]);
+
+        $blocked = (array) $request->input('blocked_ids', []);
+
+        $candidates = DB::table('guest_sessions')
+            ->where('event_id', $guest->event_id)
+            ->where('id', '!=', $guest->id)
+            ->where('consent_public_display', true)
+            ->where('created_at', '>=', $cutoff)
+            ->where('expires_at', '>=', now())
+            ->whereNotIn('id', $blocked)
+            ->get(['id', 'display_name', 'created_at']);
+
+        $results = [];
+        foreach ($candidates as $c) {
+            $tags = DB::table('guest_interests')
+                ->join('interest_tags', 'guest_interests.tag_id', '=', 'interest_tags.id')
+                ->where('guest_interests.guest_id', $c->id)
+                ->pluck('interest_tags.tag_name')
+                ->all();
+
+            $isBusy = DB::table('match_requests')
+                ->where(function ($q) use ($c) {
+                    $q->where('requester_id', $c->id)->orWhere('target_id', $c->id);
+                })
+                ->where('status', 'pending')
+                ->where('expires_at', '>=', now())
+                ->exists();
+
+            $results[] = [
+                'id' => $c->id,
+                'display_name' => $c->display_name ?: 'Pengunjung',
+                'interests' => $tags,
+                'status' => $isBusy ? 'busy' : 'available',
+            ];
+        }
+
+        return response()->json(['candidates' => $results]);
+    }
+
+    public function sendMatchRequest(Request $request): JsonResponse
+    {
+        $guest = $this->currentGuest($request);
+        $this->openSession($guest);
+
+        $data = $request->validate([
+            'target_id' => ['required', 'string', 'uuid'],
+        ]);
+
+        abort_if($guest->id === $data['target_id'], 422, 'Tidak dapat meminta diri sendiri.');
+
+        $target = DB::table('guest_sessions')
+            ->where('id', $data['target_id'])
+            ->where('event_id', $guest->event_id)
+            ->where('consent_public_display', true)
+            ->where('expires_at', '>=', now())
+            ->first();
+
+        abort_unless($target, 404, 'Kandidat tidak ditemukan atau tidak tersedia.');
+
+        DB::table('match_requests')
+            ->where('status', 'pending')
+            ->where('expires_at', '<', now())
+            ->update(['status' => 'expired', 'responded_at' => now(), 'updated_at' => now()]);
+
+        $activeOutgoing = DB::table('match_requests')
+            ->where('requester_id', $guest->id)
+            ->where('status', 'pending')
+            ->where('expires_at', '>=', now())
+            ->exists();
+
+        abort_if($activeOutgoing, 422, 'Anda masih memiliki permintaan keluar aktif.');
+
+        $targetBusy = DB::table('match_requests')
+            ->where(function ($q) use ($target) {
+                $q->where('requester_id', $target->id)->orWhere('target_id', $target->id);
+            })
+            ->where('status', 'pending')
+            ->where('expires_at', '>=', now())
+            ->exists();
+
+        abort_if($targetBusy, 409, 'Kandidat sedang menerima permintaan lain.');
+
+        $inCooldown = DB::table('match_requests')
+            ->where('requester_id', $guest->id)
+            ->where('target_id', $target->id)
+            ->whereIn('status', ['declined', 'expired'])
+            ->where('responded_at', '>=', now()->subSeconds(60))
+            ->exists();
+
+        abort_if($inCooldown, 429, 'Tunggu jeda 60 detik sebelum meminta kembali ke kandidat ini.');
+
+        $requestId = (string) Str::uuid();
+        $expiresAt = now()->addSeconds(20);
+
+        DB::table('match_requests')->insert([
+            'id' => $requestId,
+            'requester_id' => $guest->id,
+            'target_id' => $target->id,
+            'scope' => 'event',
+            'event_id' => $guest->event_id,
+            'status' => 'pending',
+            'expires_at' => $expiresAt,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return response()->json([
+            'request_id' => $requestId,
+            'target_id' => $target->id,
+            'expires_at' => $expiresAt->toISOString(),
+        ], 201);
+    }
+
+    public function radarInbox(Request $request): JsonResponse
+    {
+        $guest = $this->currentGuest($request);
+        $this->openSession($guest);
+
+        DB::table('match_requests')
+            ->where('status', 'pending')
+            ->where('expires_at', '<', now())
+            ->update(['status' => 'expired', 'responded_at' => now(), 'updated_at' => now()]);
+
+        $incomingReq = DB::table('match_requests')
+            ->where('target_id', $guest->id)
+            ->where('status', 'pending')
+            ->where('expires_at', '>=', now())
+            ->orderByDesc('created_at')
+            ->first();
+
+        $incoming = null;
+        if ($incomingReq) {
+            $requester = DB::table('guest_sessions')->where('id', $incomingReq->requester_id)->first();
+            $tags = DB::table('guest_interests')
+                ->join('interest_tags', 'guest_interests.tag_id', '=', 'interest_tags.id')
+                ->where('guest_interests.guest_id', $incomingReq->requester_id)
+                ->pluck('interest_tags.tag_name')
+                ->all();
+
+            $expiresIn = max(0, (int) now()->diffInSeconds($incomingReq->expires_at, false));
+            $incoming = [
+                'request_id' => $incomingReq->id,
+                'requester_id' => $incomingReq->requester_id,
+                'display_name' => $requester ? ($requester->display_name ?: 'Pengunjung') : 'Pengunjung',
+                'interests' => $tags,
+                'expires_in' => $expiresIn,
+            ];
+        }
+
+        $outgoingReq = DB::table('match_requests')
+            ->where('requester_id', $guest->id)
+            ->where('created_at', '>=', now()->subMinutes(5))
+            ->orderByDesc('created_at')
+            ->first();
+
+        $outgoing = null;
+        if ($outgoingReq) {
+            $outgoing = [
+                'request_id' => $outgoingReq->id,
+                'target_id' => $outgoingReq->target_id,
+                'status' => $outgoingReq->status,
+                'room_token' => $outgoingReq->room_token,
+            ];
+        }
+
+        return response()->json([
+            'incoming' => $incoming,
+            'outgoing' => $outgoing,
+        ]);
+    }
+
+    public function respondMatchRequest(Request $request): JsonResponse
+    {
+        $guest = $this->currentGuest($request);
+        $this->openSession($guest);
+
+        $data = $request->validate([
+            'request_id' => ['required', 'string', 'uuid'],
+            'action' => ['required', 'in:accept,decline'],
+        ]);
+
+        $req = DB::table('match_requests')
+            ->where('id', $data['request_id'])
+            ->where('target_id', $guest->id)
+            ->first();
+
+        abort_unless($req, 404, 'Permintaan match tidak ditemukan.');
+
+        if ($req->status !== 'pending' || now()->greaterThan($req->expires_at)) {
+            if ($req->status === 'pending') {
+                DB::table('match_requests')->where('id', $req->id)->update(['status' => 'expired', 'responded_at' => now(), 'updated_at' => now()]);
+            }
+            abort(410, 'Permintaan sudah kedaluwarsa.');
+        }
+
+        if ($data['action'] === 'decline') {
+            DB::table('match_requests')->where('id', $req->id)->update([
+                'status' => 'declined',
+                'responded_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return response()->json(['status' => 'declined']);
+        }
+
+        $token = Str::random(48);
+        $hostKey = Str::random(64);
+        $requester = DB::table('guest_sessions')->where('id', $req->requester_id)->first();
+
+        DB::transaction(function () use ($req, $guest, $requester, $token, $hostKey): void {
+            DB::table('duo_rooms')->insert([
+                'id' => (string) Str::uuid(),
+                'token' => $token,
+                'host_key_hash' => hash('sha256', $hostKey),
+                'host_name' => $guest->display_name ?: 'Host',
+                'guest_name' => $requester ? ($requester->display_name ?: 'Guest') : 'Guest',
+                'status' => 'open',
+                'expires_at' => now()->addHours(2),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            DB::table('match_requests')->where('id', $req->id)->update([
+                'status' => 'accepted',
+                'room_token' => $token,
+                'responded_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $a = min($req->requester_id, $req->target_id);
+            $b = max($req->requester_id, $req->target_id);
+            $exists = DB::table('match_logs')
+                ->where('event_id', $guest->event_id)
+                ->where('guest_a', $a)
+                ->where('guest_b', $b)
+                ->exists();
+
+            if (! $exists) {
+                $matchId = (string) Str::uuid();
+                DB::table('match_logs')->insert([
+                    'id' => $matchId,
+                    'event_id' => $guest->event_id,
+                    'guest_a' => $a,
+                    'guest_b' => $b,
+                    'shared_tag_count' => 1,
+                    'matched_at' => now(),
+                ]);
+                $this->recordMatchMetric($guest->event_id, $matchId);
+            }
+        });
+
+        return response()->json([
+            'status' => 'accepted',
+            'room_token' => $token,
+            'host_key' => $hostKey,
+            'url' => url('/duo/'.$token),
+        ]);
+    }
+
+    public function cancelMatchRequest(Request $request): JsonResponse
+    {
+        $guest = $this->currentGuest($request);
+        $this->openSession($guest);
+
+        $data = $request->validate([
+            'request_id' => ['required', 'string', 'uuid'],
+        ]);
+
+        $req = DB::table('match_requests')
+            ->where('id', $data['request_id'])
+            ->where('requester_id', $guest->id)
+            ->where('status', 'pending')
+            ->first();
+
+        abort_unless($req, 404, 'Permintaan pending tidak ditemukan.');
+
+        DB::table('match_requests')->where('id', $req->id)->update([
+            'status' => 'cancelled',
+            'responded_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(['cancelled' => true]);
+    }
+
+    private function currentGuest(Request $request): object
+    {
+        $id = $request->header('X-Session-Id') ?? $request->input('session_id') ?? $request->query('session_id') ?? $request->route('sessionId');
+        abort_unless($id, 422, 'Session ID wajib.');
+
+        return $this->sessionOwner($request, $id);
     }
 
     public function print(Request $request, string $id): JsonResponse

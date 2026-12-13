@@ -70,6 +70,11 @@ Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::get('/sessions/{sessionId}/photo', [ApiController::class, 'showPhoto'])->name('sessions.photo')->middleware('signed');
     Route::delete('/sessions/{sessionId}', [ApiController::class, 'destroySession']);
     Route::post('/sessions/{sessionId}/interests', [ApiController::class, 'interests']);
+    Route::get('/radar/candidates', [ApiController::class, 'radarCandidates']);
+    Route::post('/radar/request', [ApiController::class, 'sendMatchRequest'])->middleware('throttle:30,1');
+    Route::get('/radar/inbox', [ApiController::class, 'radarInbox']);
+    Route::post('/radar/respond', [ApiController::class, 'respondMatchRequest']);
+    Route::post('/radar/cancel', [ApiController::class, 'cancelMatchRequest']);
     Route::post('/sessions/{sessionId}/print', [ApiController::class, 'print']);
     Route::get('/sessions/{sessionId}/print-status', [ApiController::class, 'printStatus']);
     Route::get('/events/{eventCode}/metrics', [ApiController::class, 'metrics'])->middleware('auth');

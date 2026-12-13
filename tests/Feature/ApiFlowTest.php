@@ -454,6 +454,103 @@ class ApiFlowTest extends TestCase
         $this->assertSame(1, (int) DB::table('session_metrics')->where('metric_type', 'strip_completed')->sum('metric_count'));
     }
 
+    public function test_radar_candidates_returns_active_consenting_guests(): void
+    {
+        $this->getJson('/api/events/demo');
+        $a = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $b = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+        $c = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false, 'display_name' => 'Charlie']);
+
+        $res = $this->withHeaders([
+            'X-Session-Token' => $a->json('session_token'),
+            'X-Session-Id' => $a->json('session_id'),
+        ])->getJson('/api/radar/candidates')->assertOk();
+
+        $candidates = collect($res->json('candidates'));
+        $this->assertTrue($candidates->contains('id', $b->json('session_id')));
+        $this->assertFalse($candidates->contains('id', $a->json('session_id')));
+        $this->assertFalse($candidates->contains('id', $c->json('session_id')));
+    }
+
+    public function test_radar_match_request_and_accept_flow_creates_duo_room_and_records_metric(): void
+    {
+        $this->getJson('/api/events/demo');
+        $alice = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $bob = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+
+        $aliceHeaders = [
+            'X-Session-Token' => $alice->json('session_token'),
+            'X-Session-Id' => $alice->json('session_id'),
+        ];
+        $bobHeaders = [
+            'X-Session-Token' => $bob->json('session_token'),
+            'X-Session-Id' => $bob->json('session_id'),
+        ];
+
+        // Alice sends match request to Bob
+        $reqRes = $this->withHeaders($aliceHeaders)->postJson('/api/radar/request', [
+            'target_id' => $bob->json('session_id'),
+        ])->assertCreated();
+
+        $requestId = $reqRes->json('request_id');
+
+        // Bob checks inbox and sees incoming request
+        $inbox = $this->withHeaders($bobHeaders)->getJson('/api/radar/inbox')->assertOk();
+        $this->assertSame($requestId, $inbox->json('incoming.request_id'));
+        $this->assertSame('Alice', $inbox->json('incoming.display_name'));
+
+        // Bob accepts request
+        $acceptRes = $this->withHeaders($bobHeaders)->postJson('/api/radar/respond', [
+            'request_id' => $requestId,
+            'action' => 'accept',
+        ])->assertOk();
+
+        $roomToken = $acceptRes->json('room_token');
+        $this->assertNotEmpty($roomToken);
+        $this->assertDatabaseHas('duo_rooms', ['token' => $roomToken, 'host_name' => 'Bob', 'guest_name' => 'Alice']);
+
+        // Alice checks inbox and sees accepted with room token
+        $aliceInbox = $this->withHeaders($aliceHeaders)->getJson('/api/radar/inbox')->assertOk();
+        $this->assertSame('accepted', $aliceInbox->json('outgoing.status'));
+        $this->assertSame($roomToken, $aliceInbox->json('outgoing.room_token'));
+
+        // Metric match_formed recorded
+        $this->assertDatabaseHas('session_metrics', ['metric_type' => 'match_formed']);
+    }
+
+    public function test_radar_match_request_declined_enforces_cooldown(): void
+    {
+        $this->getJson('/api/events/demo');
+        $alice = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $bob = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+
+        $aliceHeaders = [
+            'X-Session-Token' => $alice->json('session_token'),
+            'X-Session-Id' => $alice->json('session_id'),
+        ];
+        $bobHeaders = [
+            'X-Session-Token' => $bob->json('session_token'),
+            'X-Session-Id' => $bob->json('session_id'),
+        ];
+
+        $reqRes = $this->withHeaders($aliceHeaders)->postJson('/api/radar/request', [
+            'target_id' => $bob->json('session_id'),
+        ])->assertCreated();
+
+        $requestId = $reqRes->json('request_id');
+
+        // Bob declines
+        $this->withHeaders($bobHeaders)->postJson('/api/radar/respond', [
+            'request_id' => $requestId,
+            'action' => 'decline',
+        ])->assertOk();
+
+        // Alice tries to request Bob again immediately -> 429 cooldown
+        $this->withHeaders($aliceHeaders)->postJson('/api/radar/request', [
+            'target_id' => $bob->json('session_id'),
+        ])->assertStatus(429);
+    }
+
     private function openPrintJob(): string
     {
         $this->getJson('/api/events/demo');
