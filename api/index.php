@@ -40,6 +40,11 @@ $app = require_once __DIR__.'/../bootstrap/app.php';
 // Force path storage & compiled views di level container
 $app->useStoragePath('/tmp/storage');
 $app->useBootstrapPath('/tmp/bootstrap');
+config([
+    'view.compiled' => '/tmp/storage/framework/views',
+    'session.files' => '/tmp/storage/framework/sessions',
+    'cache.stores.file.path' => '/tmp/storage/framework/cache',
+]);
 
 // Config View Path Explicitly
 $app->afterResolving('view', function ($view) {
