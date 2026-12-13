@@ -40,12 +40,6 @@ $app = require_once __DIR__.'/../bootstrap/app.php';
 // Force path storage & compiled views di level container
 $app->useStoragePath('/tmp/storage');
 $app->useBootstrapPath('/tmp/bootstrap');
-config([
-    'view.compiled' => '/tmp/storage/framework/views',
-    'session.files' => '/tmp/storage/framework/sessions',
-    'cache.stores.file.path' => '/tmp/storage/framework/cache',
-]);
-
 // Config View Path Explicitly
 $app->afterResolving('view', function ($view) {
     $view->getFinder()->addLocation(base_path('resources/views'));
@@ -53,6 +47,11 @@ $app->afterResolving('view', function ($view) {
 
 // 4. Run Kernel
 $kernel = $app->make(Kernel::class);
+$app->make('config')->set([
+    'view.compiled' => '/tmp/storage/framework/views',
+    'session.files' => '/tmp/storage/framework/sessions',
+    'cache.stores.file.path' => '/tmp/storage/framework/cache',
+]);
 
 $requestUri = $_GET['route'] ?? parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $pathInfo = $_SERVER['PATH_INFO'] ?? $_SERVER['ORIG_PATH_INFO'] ?? $_SERVER['REDIRECT_URL'] ?? '';
