@@ -83,8 +83,15 @@ class ApiController extends Controller
     public function duoState(string $token): JsonResponse
     {
         $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
+        $hostSignals = $room->host_signal ? json_decode($room->host_signal, true) : [];
+        $guestSignals = $room->guest_signal ? json_decode($room->guest_signal, true) : [];
 
-        return response()->json(['host_name' => $room->host_name, 'guest_name' => $room->guest_name, 'host_signal' => $room->host_signal ? (json_decode($room->host_signal, true)[0] ?? null) : null, 'guest_signal' => $room->guest_signal ? (json_decode($room->guest_signal, true)[0] ?? null) : null, 'host_signals' => $room->host_signal ? json_decode($room->host_signal, true) : [], 'guest_signals' => $room->guest_signal ? json_decode($room->guest_signal, true) : []]);
+        return response()->json([
+            'host_name' => $room->host_name,
+            'guest_name' => $room->guest_name,
+            'host_signals' => is_array($hostSignals) ? $hostSignals : [],
+            'guest_signals' => is_array($guestSignals) ? $guestSignals : [],
+        ]);
     }
 
     public function reportDuo(Request $request, string $token): JsonResponse
