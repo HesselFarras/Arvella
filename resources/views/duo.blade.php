@@ -223,10 +223,12 @@ let role = invited
     ? 'guest'
     : (token && sessionStorage.getItem('arvella_duo_host_key_' + token) ? 'host' : 'guest');
 
-let timer = null;
+let pollTimeout = null;
 let polling = false;
+let isConnected = false;
 let round = 0;
 let counting = false;
+let shootToken = 0;
 
 const localPhotos = [];
 const remotePhotos = {};
@@ -242,7 +244,6 @@ const show = (id) => {
 
 const edition = (text) => { $('#edition').textContent = text; };
 
-// Menampilkan pesan status ke panel yang sedang aktif agar tidak tersembunyi
 const status = (text) => {
     ['#status', '#create-status', '#invite-status'].forEach((sel) => {
         const el = $(sel);
@@ -276,6 +277,18 @@ const paintNames = () => {
 const mirror = () => {
     $('#local-count').srcObject = $('#local').srcObject;
     $('#remote-count').srcObject = $('#remote').srcObject;
+};
+
+const stopPolling = () => {
+    if (pollTimeout) {
+        clearTimeout(pollTimeout);
+        pollTimeout = null;
+    }
+};
+
+const schedulePoll = (delayMs) => {
+    stopPolling();
+    pollTimeout = setTimeout(runPollCycle, delayMs);
 };
 
 const fileToData = (file) =>
@@ -347,16 +360,20 @@ const renderFinal = () => {
 };
 
 const resetShoot = () => {
+    shootToken += 1;
+    counting = false;
     round = 0;
     localPhotos.length = 0;
     Object.keys(remotePhotos).forEach((key) => delete remotePhotos[key]);
+    window.__duoStripRecorded = false;
     markPose();
     $('#capture').disabled = false;
     show('live-panel');
     edition('DUO / LIVE');
 };
 
-const shoot = async () => {
+const shoot = async (activeToken) => {
+    if (activeToken !== shootToken) return;
     const video = $('#local');
     if (!video.videoWidth) {
         status('Kamera belum siap.');
@@ -366,7 +383,12 @@ const shoot = async () => {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
     const data = canvas.toDataURL('image/jpeg', 0.72);
 
     try {
@@ -376,30 +398,47 @@ const shoot = async () => {
         return;
     }
 
+    if (activeToken !== shootToken) return;
     localPhotos[round] = data;
     round += 1;
     markPose();
     renderFinal();
 };
 
-const countdown = async () => {
-    if (counting || ($('#capture').disabled && round === 0)) return;
+const runRound = async (activeToken, targetStartAt) => {
+    if (activeToken !== shootToken || round >= 4) {
+        counting = false;
+        return;
+    }
+
     counting = true;
     mirror();
     show('count-panel');
     edition('SESI BERLANGSUNG');
 
-    for (const value of [3, 2, 1]) {
-        if (!counting) return;
-        $('#count-num').textContent = value;
+    const waitUntil = async (ts) => {
+        const diff = ts - Date.now();
+        if (diff > 0) {
+            await new Promise((resolve) => setTimeout(resolve, diff));
+        }
+    };
+
+    const baseStart = Number.isFinite(targetStartAt) ? targetStartAt : Date.now() + 700;
+    await waitUntil(baseStart);
+
+    for (let idx = 0; idx < 3; idx += 1) {
+        if (!counting || activeToken !== shootToken) return;
+        $('#count-num').textContent = 3 - idx;
         $('#count-title').textContent = 'Strike a little pose.';
         $('#count-copy').textContent = 'Lihat ke kamera. Jadi diri sendiri aja.';
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        await waitUntil(baseStart + (idx + 1) * 700);
     }
 
-    if (!counting) return;
+    if (!counting || activeToken !== shootToken) return;
     $('#count-num').textContent = '';
-    await shoot();
+    await shoot(activeToken);
+    if (activeToken !== shootToken) return;
+
     counting = false;
     if (round >= 4) return;
 
@@ -409,7 +448,48 @@ const countdown = async () => {
     $('#shot-no').textContent = roman[round] ?? round + 1;
     $('#shot-line').textContent = `Jepretan ${round} tersimpan. Senyum lagi!`;
     await new Promise((resolve) => setTimeout(resolve, 900));
-    if (round < 4) countdown();
+
+    if (round < 4 && activeToken === shootToken) {
+        runRound(activeToken, Date.now() + 500);
+    }
+};
+
+const startSyncedShoot = async (startInMs = 800) => {
+    if (!window.ArvellaDuo?.triggerDuoShoot) {
+        shootToken += 1;
+        runRound(shootToken, Date.now() + startInMs);
+        return;
+    }
+    await window.ArvellaDuo.triggerDuoShoot({ startInMs, rounds: 4 });
+};
+
+const runPollCycle = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+        const room = await window.ArvellaDuo.pollDuo(token, role);
+        if (room) {
+            const partnerName = role === 'host'
+                ? room.guest_name
+                : (room.host_name || 'Host');
+
+            const hasPartner = role === 'host'
+                ? Boolean(room.guest_name || room.status === 'full')
+                : Boolean(room.host_name || room.status === 'full' || (room.host_signals && room.host_signals.length > 0));
+
+            if (hasPartner) {
+                const label = partnerName || (role === 'host' ? 'Tamu' : 'Host');
+                $('#name-remote').textContent = $('#name-remote-count').textContent = label;
+                $('#pair-status').innerHTML = `<i class="on"></i> 2/2 TERSAMBUNG · ${myName().toUpperCase()} & ${label.toUpperCase()}`;
+                $('#capture').disabled = false;
+            }
+        }
+    } catch (error) {
+        status(error.message);
+    } finally {
+        polling = false;
+        schedulePoll(isConnected ? 1500 : 350);
+    }
 };
 
 const connect = async () => {
@@ -428,9 +508,9 @@ const connect = async () => {
     }
 
     const name = myName();
+    isConnected = false;
 
     try {
-        // Wajib daftarkan guest key sebelum connectDuo jika role adalah guest
         if (role === 'guest') {
             window.ArvellaDuo.joinDuoRoom(token, name);
         }
@@ -464,37 +544,19 @@ const connect = async () => {
         $('#capture').classList.remove('hidden');
         status(role === 'host' ? 'Menunggu perangkat kedua.' : 'Menghubungkan ke host...');
 
-        clearInterval(timer);
-        timer = setInterval(async () => {
-            if (polling) return;
-            polling = true;
-            try {
-                const room = await window.ArvellaDuo.pollDuo(token, role);
-                const partnerName = role === 'host'
-                    ? room.guest_name
-                    : (room.host_name || 'Host');
-
-                const hasPartner = role === 'host'
-                    ? Boolean(room.guest_name || room.status === 'full')
-                    : Boolean(room.host_name || room.status === 'full' || (room.host_signals && room.host_signals.length > 0));
-
-                if (hasPartner) {
-                    const label = partnerName || (role === 'host' ? 'Tamu' : 'Host');
-                    $('#name-remote').textContent = $('#name-remote-count').textContent = label;
-                    $('#pair-status').innerHTML = `<i class="on"></i> 2/2 TERSAMBUNG · ${myName().toUpperCase()} & ${label.toUpperCase()}`;
-                    $('#capture').disabled = false;
-                }
-            } catch (error) {
-                status(error.message);
-            } finally {
-                polling = false;
-            }
-        }, 1000);
+        schedulePoll(150);
     } catch (error) {
         status(error.message);
         show('invite-panel');
     }
 };
+
+window.addEventListener('duo-shoot', (event) => {
+    if (counting) return;
+    shootToken += 1;
+    const startAt = event.detail?.startAt;
+    runRound(shootToken, startAt);
+});
 
 window.addEventListener('duo-photo', (event) => {
     try {
@@ -507,12 +569,14 @@ window.addEventListener('duo-photo', (event) => {
 });
 
 window.addEventListener('duo-connection-error', (event) => {
+    isConnected = false;
     $('#capture').disabled = true;
     $('#retry').classList.remove('hidden');
     status(`Koneksi terputus (${event.detail}).`);
 });
 
 window.addEventListener('duo-connection-ready', () => {
+    isConnected = true;
     $('#retry').classList.add('hidden');
     $('#capture').disabled = false;
     status('Koneksi kamera siap.');
@@ -557,8 +621,9 @@ $('#copy').onclick = $('#copy-live').onclick = async () => {
 };
 
 $('#enter').onclick = () => connect();
-$('#capture').onclick = () => countdown();
+$('#capture').onclick = () => startSyncedShoot(800);
 $('#cancel-count').onclick = () => {
+    shootToken += 1;
     counting = false;
     show('live-panel');
     edition('DUO / LIVE');
@@ -568,7 +633,7 @@ $('#retake').onclick = () => resetShoot();
 
 const askLeave = () => $('#leave-dialog').showModal();
 const doLeave = async () => {
-    clearInterval(timer);
+    stopPolling();
     window.ArvellaDuo?.disconnectDuo();
     if (role !== 'host' || !token) {
         location.href = '/';
@@ -679,7 +744,6 @@ $('#download').onclick = () => {
 
 $('#print').onclick = () => window.print();
 
-// Inisialisasi jika membuka URL dengan token room
 if (token) {
     $('#invite').value = `${location.origin}/duo/${token}?guest=1`;
     show('invite-panel');

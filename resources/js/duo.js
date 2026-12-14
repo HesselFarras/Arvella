@@ -48,6 +48,20 @@ function normalizeSdp(description) {
   };
 }
 
+function handleChannelMessage(rawData) {
+  try {
+    const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (parsed && parsed.type === 'shoot-start') {
+      window.dispatchEvent(new CustomEvent('duo-shoot', { detail: parsed }));
+      return;
+    }
+  } catch {
+    // Bukan JSON kontrol, teruskan sebagai event foto
+  }
+
+  window.dispatchEvent(new CustomEvent('duo-photo', { detail: rawData }));
+}
+
 export async function createDuoRoom(name = 'Guest', roomCode = '') {
   const room = await api('/api/duo/rooms', {
     method: 'POST',
@@ -77,7 +91,7 @@ export function duoSupport() {
 
 function attachDataChannelListeners(channel) {
   channel.onmessage = (event) => {
-    window.dispatchEvent(new CustomEvent('duo-photo', { detail: event.data }));
+    handleChannelMessage(event.data);
   };
 }
 
@@ -322,6 +336,23 @@ export async function pollDuo(token, role = state.role) {
   }
 }
 
+export async function triggerDuoShoot(options = {}) {
+  const startInMs = Number.isFinite(options.startInMs) ? options.startInMs : 800;
+  const rounds = Number.isInteger(options.rounds) ? options.rounds : 4;
+  const payload = {
+    type: 'shoot-start',
+    startAt: Date.now() + Math.max(0, startInMs),
+    rounds,
+    by: state.role || 'host',
+  };
+
+  window.dispatchEvent(new CustomEvent('duo-shoot', { detail: payload }));
+
+  if (state.channel && state.channel.readyState === 'open') {
+    state.channel.send(JSON.stringify(payload));
+  }
+}
+
 export function disconnectDuo() {
   state.peer?.close();
   state.stream?.getTracks().forEach((track) => track.stop());
@@ -373,6 +404,7 @@ window.ArvellaDuo = {
   connectDuo,
   disconnectDuo,
   pollDuo,
+  triggerDuoShoot,
   sendDuoPhoto,
   getHostKey: () => state.hostKey,
   getGuestKey: () => state.guestKey,
