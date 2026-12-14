@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class ApiController extends Controller
 {
@@ -21,7 +22,7 @@ class ApiController extends Controller
         $hostKey = Str::random(64);
         DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'host_key_hash' => hash('sha256', $hostKey), 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
 
-        return response()->json(['token' => $token, 'host_key' => $hostKey, 'url' => url('/duo/'.$token)], 201);
+        return response()->json(['token' => $token, 'host_key' => $hostKey, 'url' => 'https://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/duo/'.$token], 201);
     }
 
     public function duoSignal(Request $request, string $token): JsonResponse
@@ -551,7 +552,7 @@ class ApiController extends Controller
             'status' => 'accepted',
             'room_token' => $token,
             'host_key' => $hostKey,
-            'url' => url('/duo/'.$token),
+            'url' => rtrim((string) config('app.url'), '/').'/duo/'.$token,
         ]);
     }
 
@@ -621,7 +622,16 @@ class ApiController extends Controller
 
     public function createEvent(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'event_code' => ['required', 'alpha_dash', 'min:3', 'max:40', 'unique:events,event_code']]);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'event_code' => [
+                'required',
+                'alpha_dash',
+                'min:3',
+                'max:40',
+                Rule::unique('events', 'event_code')->where(fn ($query) => $query->whereRaw('lower(event_code) = ?', [mb_strtolower((string) $request->input('event_code'))])),
+            ],
+        ]);
         $data['event_code'] = strtolower($data['event_code']);
         $org = (string) Str::uuid();
         DB::table('organizations')->insert(['id' => $org, 'name' => auth()->user()->name, 'created_at' => now(), 'updated_at' => now()]);
@@ -796,7 +806,7 @@ class ApiController extends Controller
 
     private function ownedEvent(string $code): Event
     {
-        $event = Event::where('event_code', $code)->firstOrFail();
+        $event = Event::whereRaw('lower(event_code) = ?', [mb_strtolower($code)])->firstOrFail();
         Gate::authorize('view', $event);
 
         return $event;
@@ -959,7 +969,7 @@ class ApiController extends Controller
 
     public function sponsorLogo(string $code)
     {
-        $event = DB::table('events')->where('event_code', $code)->firstOrFail();
+        $event = DB::table('events')->whereRaw('lower(event_code) = ?', [mb_strtolower($code)])->firstOrFail();
         $disk = $this->disk();
         abort_unless($event->sponsor_logo_path && Storage::disk($disk)->exists($event->sponsor_logo_path), 404, 'Logo sponsor tidak ditemukan.');
 
