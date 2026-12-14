@@ -38,6 +38,14 @@ class ApiFlowTest extends TestCase
         $this->assertDatabaseMissing('guest_sessions', ['id' => $session]);
     }
 
+    public function test_event_code_uniqueness_is_case_insensitive(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $this->postJson('/api/events', ['name' => 'Case Event', 'event_code' => 'Case-Event'])->assertCreated();
+        $this->postJson('/api/events', ['name' => 'Duplicate Case Event', 'event_code' => 'case-event'])->assertUnprocessable();
+    }
+
     public function test_dashboard_rejects_unauthorized_owner(): void
     {
         $this->seed();
@@ -58,6 +66,16 @@ class ApiFlowTest extends TestCase
         $this->getJson('/api/duo/'.$token.'/state')->assertOk()->assertJsonPath('host_signal.type', 'offer')->assertJsonPath('host_signal.id', fn ($id) => is_string($id));
         $this->withHeaders($headers)->deleteJson('/api/duo/'.$token)->assertOk()->assertJson(['left' => true]);
         $this->getJson('/api/duo/'.$token.'/state')->assertNotFound();
+    }
+
+    public function test_duo_signal_infers_host_role_from_host_key(): void
+    {
+        $room = $this->postJson('/api/duo/rooms')->assertCreated()->json();
+
+        $this->withHeader('X-Duo-Host-Key', $room['host_key'])
+            ->postJson('/api/duo/'.$room['token'].'/signal', ['signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])
+            ->assertOk()
+            ->assertJsonStructure(['signal_id']);
     }
 
     public function test_duo_signal_requires_valid_role_and_host_key(): void
