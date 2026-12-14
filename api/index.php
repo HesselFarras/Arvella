@@ -47,11 +47,6 @@ $app->afterResolving('view', function ($view) {
 
 // 4. Run Kernel
 $kernel = $app->make(Kernel::class);
-$app->make('config')->set([
-    'view.compiled' => '/tmp/storage/framework/views',
-    'session.files' => '/tmp/storage/framework/sessions',
-    'cache.stores.file.path' => '/tmp/storage/framework/cache',
-]);
 
 $requestUri = $_GET['route'] ?? parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $pathInfo = $_SERVER['PATH_INFO'] ?? $_SERVER['ORIG_PATH_INFO'] ?? $_SERVER['REDIRECT_URL'] ?? '';
