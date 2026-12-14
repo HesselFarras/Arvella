@@ -9,6 +9,8 @@ const state = {
   channel: null,
   processedSignals: new Set(),
   pendingCandidates: [],
+  answerSent: false,
+  isPolling: false,
 };
 
 const api = (url, options = {}) =>
@@ -45,7 +47,7 @@ export function joinDuoRoom(token, name = 'Guest') {
   state.token = token;
   state.role = 'guest';
   state.name = name || 'Guest';
-  state.guestKey ||=
+  state.guestKey =
     sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || crypto.randomUUID();
   sessionStorage.setItem(`arvella_duo_guest_key_${token}`, state.guestKey);
   return token;
@@ -62,24 +64,29 @@ function attachDataChannelListeners(channel) {
 }
 
 export async function connectDuo(token, role, name, onRemote, onLocal) {
-  state.hostKey =
-    state.hostKey ||
-    (role === 'host'
-      ? sessionStorage.getItem(`arvella_duo_host_key_${token}`) ||
-        sessionStorage.getItem('arvella_duo_host_key')
-      : null);
-
   if (state.peer) state.peer.close();
   state.stream?.getTracks().forEach((track) => track.stop());
 
   state.processedSignals.clear();
   state.pendingCandidates = [];
+  state.answerSent = false;
+  state.isPolling = false;
   state.token = token;
   state.role = role;
   state.name = name || state.name || 'Guest';
-  state.guestKey ||=
-    sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || crypto.randomUUID();
-  sessionStorage.setItem(`arvella_duo_guest_key_${token}`, state.guestKey);
+
+  if (role === 'host') {
+    state.hostKey =
+      state.hostKey ||
+      sessionStorage.getItem(`arvella_duo_host_key_${token}`) ||
+      sessionStorage.getItem('arvella_duo_host_key');
+    state.guestKey = null;
+  } else {
+    state.hostKey = null;
+    state.guestKey =
+      sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || crypto.randomUUID();
+    sessionStorage.setItem(`arvella_duo_guest_key_${token}`, state.guestKey);
+  }
 
   console.log('[DUO] connectDuo initiated - token:', token, 'role:', role);
 
@@ -191,7 +198,9 @@ export async function connectDuo(token, role, name, onRemote, onLocal) {
   if (role === 'host') {
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
-    await send({ type: 'offer', description: peer.localDescription });
+    console.log('[DUO] sending offer...');
+    await send({ type: 'offer', description: offer });
+    console.log('[DUO] offer sent successfully');
   }
 
   return state.stream;
@@ -205,72 +214,94 @@ export async function pollDuo(token, role = state.role) {
   if (!token || !['host', 'guest'].includes(currentRole)) {
     throw new Error('Room Duo belum siap.');
   }
+  if (state.isPolling) return null;
 
-  console.log('[DUO] pollDuo started - role:', currentRole, 'token:', token);
+  state.isPolling = true;
+  try {
+    const room = await api(`/api/duo/${token}/state`);
+    const signals =
+      currentRole === 'host' ? room.guest_signals || [] : room.host_signals || [];
 
-  const room = await api(`/api/duo/${token}/state`);
-  const signals =
-    currentRole === 'host' ? room.guest_signals || [] : room.host_signals || [];
+    if (!state.peer) return room;
 
-  if (!state.peer) return room;
+    for (const [index, signal] of signals.entries()) {
+      const signalId = signal.id || `${currentRole}:${index}:${signal.type}`;
+      if (state.processedSignals.has(signalId)) continue;
 
-  for (const [index, signal] of signals.entries()) {
-    const signalId = signal.id || `${currentRole}:${index}:${signal.type}`;
-    if (state.processedSignals.has(signalId)) continue;
+      console.log(
+        '[DUO] processing signal #' + (index + 1) + ' - type:',
+        signal.type,
+        'signalId:',
+        signalId
+      );
 
-    console.log(
-      '[DUO] processing signal #' + (index + 1) + ' - type:',
-      signal.type,
-      'signalId:',
-      signalId
-    );
+      try {
+        if (signal.type === 'offer' && currentRole === 'guest') {
+          if (state.peer.remoteDescription === null) {
+            await state.peer.setRemoteDescription(
+              new RTCSessionDescription(signal.description)
+            );
+          }
 
-    if (
-      signal.type === 'offer' &&
-      currentRole === 'guest' &&
-      state.peer.remoteDescription === null
-    ) {
-      await state.peer.setRemoteDescription(signal.description);
-      const answer = await state.peer.createAnswer();
-      await state.peer.setLocalDescription(answer);
+          if (!state.answerSent) {
+            const answer = await state.peer.createAnswer();
+            await state.peer.setLocalDescription(answer);
+            console.log('[DUO] sending answer...');
 
-      await api(`/api/duo/${token}/signal`, {
-        method: 'POST',
-        body: JSON.stringify({
-          role: currentRole,
-          name: state.name,
-          signal: {
-            type: 'answer',
-            description: JSON.parse(JSON.stringify(state.peer.localDescription)),
-          },
-          host_key: state.hostKey,
-          guest_key: state.guestKey,
-        }),
-      });
-    } else if (
-      signal.type === 'answer' &&
-      currentRole === 'host' &&
-      state.peer.remoteDescription === null
-    ) {
-      await state.peer.setRemoteDescription(signal.description);
-    } else if (signal.type === 'candidate' && signal.candidate) {
-      if (state.peer.remoteDescription) {
-        await state.peer.addIceCandidate(signal.candidate);
-      } else {
-        state.pendingCandidates.push(signal.candidate);
+            await api(`/api/duo/${token}/signal`, {
+              method: 'POST',
+              body: JSON.stringify({
+                role: currentRole,
+                name: state.name,
+                signal: {
+                  type: 'answer',
+                  description: {
+                    type: answer.type,
+                    sdp: answer.sdp,
+                  },
+                },
+                host_key: state.hostKey,
+                guest_key: state.guestKey,
+              }),
+            });
+
+            state.answerSent = true;
+            console.log('[DUO] answer sent successfully');
+          }
+        } else if (
+          signal.type === 'answer' &&
+          currentRole === 'host' &&
+          state.peer.remoteDescription === null
+        ) {
+          await state.peer.setRemoteDescription(
+            new RTCSessionDescription(signal.description)
+          );
+          console.log('[DUO] host setRemoteDescription(answer) success');
+        } else if (signal.type === 'candidate' && signal.candidate) {
+          const iceCandidate = new RTCIceCandidate(signal.candidate);
+          if (state.peer.remoteDescription) {
+            await state.peer.addIceCandidate(iceCandidate);
+          } else {
+            state.pendingCandidates.push(iceCandidate);
+          }
+        }
+
+        if (state.peer.remoteDescription && state.pendingCandidates.length) {
+          for (const candidate of state.pendingCandidates.splice(0)) {
+            await state.peer.addIceCandidate(candidate);
+          }
+        }
+
+        state.processedSignals.add(signalId);
+      } catch (err) {
+        console.error(`[DUO] error processing signal (${signal.type}):`, err);
       }
     }
 
-    if (state.peer.remoteDescription && state.pendingCandidates.length) {
-      for (const candidate of state.pendingCandidates.splice(0)) {
-        await state.peer.addIceCandidate(candidate);
-      }
-    }
-
-    state.processedSignals.add(signalId);
+    return room;
+  } finally {
+    state.isPolling = false;
   }
-
-  return room;
 }
 
 export function disconnectDuo() {
@@ -280,6 +311,8 @@ export function disconnectDuo() {
   state.stream = null;
   state.channel = null;
   state.pendingCandidates = [];
+  state.answerSent = false;
+  state.isPolling = false;
 }
 
 export async function sendDuoPhoto(dataUrl, round = 0) {
