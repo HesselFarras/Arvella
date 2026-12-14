@@ -336,3 +336,31 @@ body:has(#local) #leave, body:has(#local) #report { background:#f4f3ef !importan
 .classic-flow .photo-slot { aspect-ratio:1; display:grid; place-items:center; border:1px dashed #aaa99f; border-radius:10px; color:#696963; font:12px ui-monospace,SFMono-Regular,monospace; overflow:hidden; }
 .classic-flow .photo-slot img { width:100%; height:100%; object-fit:cover; }
 .classic-flow .photo-slot.is-ready { border:2px solid #242422; }
+
+
+.duo-figma { min-height:100vh; background:#f4f3ef; color:#242422; }
+.duo-figma main { width:min(342px, calc(100% - 32px)); margin:auto; padding:22px 0 40px; }
+.duo-figma header { display:flex; align-items:flex-end; justify-content:space-between; border-bottom:1px solid #cecec7; padding-bottom:14px; }
+.duo-figma .brand { color:#242422; font:500 28px/1 'Libre Caslon Text',Georgia,serif; letter-spacing:-.04em; text-decoration:none; }
+.duo-figma .edition { color:#696963; font:9px/1.3 ui-monospace,monospace; letter-spacing:.08em; }
+.duo-figma .back { display:block; margin-top:14px; color:#696963; font-size:13px; text-decoration:none; }
+.duo-figma h1 { margin:28px 0 10px; color:#242422; font:500 clamp(2.4rem,9vw,3.15rem)/1.05 'Libre Caslon Text',Georgia,serif !important; letter-spacing:-.03em; }
+.duo-figma .lead, .duo-figma .note, .duo-figma #status { color:#696963; font-size:14px; line-height:1.45; }
+.duo-figma label.field { display:block; margin-top:28px; color:#696963; font:10px ui-monospace,monospace; letter-spacing:.08em; }
+.duo-figma input[type=text], .duo-figma #invite { width:100%; min-height:52px; margin-top:8px; border:1px solid #cecec7; border-radius:12px; background:#fcfcf9; padding:0 16px; color:#242422; }
+.duo-figma .primary { width:100%; min-height:54px; margin-top:22px; border-radius:28px; background:#242422; color:#f4f3ef; font-weight:700; }
+.duo-figma .ghost { width:100%; min-height:48px; margin-top:10px; border:1px solid #cecec7; border-radius:28px; background:#f4f3ef; color:#242422; font-weight:700; }
+.duo-figma .room-card { margin-top:26px; border:1px solid #cecec7; border-radius:16px; background:#fcfcf9; padding:16px; }
+.duo-figma .room-card small { color:#696963; font:10px ui-monospace,monospace; letter-spacing:.08em; }
+.duo-figma .room-card strong { display:block; margin:12px 0 14px; font:500 24px/1.2 'Libre Caslon Text',Georgia,serif; }
+.duo-figma .stage { margin-top:22px; display:grid; grid-template-columns:1fr 1fr; gap:8px; border-radius:18px; background:#e6e5df; padding:10px; }
+.duo-figma video { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:14px; background:#242422; }
+.duo-figma .poses { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:16px; }
+.duo-figma .poses span, .duo-figma .poses button { display:grid; place-items:center; height:42px; border:1px dashed #cecec7; border-radius:10px; color:#696963; background:transparent; }
+.duo-figma .poses span.done, .duo-figma .poses button.done { border-style:solid; border-color:#242422; color:#242422; }
+.duo-figma .actions { display:flex; justify-content:space-between; gap:12px; margin-top:18px; }
+.duo-figma .actions button { min-height:40px; background:transparent; color:#696963; font-size:13px; }
+.duo-figma #strip { display:none; }
+.duo-figma #final-strip:not(.hidden) { display:block; width:min(220px,70%); margin:24px auto 0; border:8px solid #242422; border-radius:8px; background:#242422; }
+.duo-figma .result-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.duo-figma .hidden { display:none !important; }
