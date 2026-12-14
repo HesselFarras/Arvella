@@ -25,6 +25,7 @@ class AuthController extends Controller
         }
 
         $request->session()->regenerate();
+
         return redirect()->intended('/');
     }
 
@@ -33,6 +34,7 @@ class AuthController extends Controller
         auth()->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
         return redirect('/login');
     }
 }

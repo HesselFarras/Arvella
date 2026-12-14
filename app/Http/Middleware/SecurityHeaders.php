@@ -19,6 +19,7 @@ class SecurityHeaders
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
             $response->headers->set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https://api.qrserver.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; media-src 'self' blob:; frame-ancestors 'self'");
         }
+
         return $response;
     }
 }
