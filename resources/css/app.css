@@ -331,3 +331,8 @@ body:has(#local) #leave, body:has(#local) #report { background:#f4f3ef !importan
 .classic-flow #result-step .photo-editorial img { max-width:100%; }
 .classic-flow #result-photo { height:auto; max-height:620px; border:0 !important; }
 .classic-flow #result-step #download-photo, .classic-flow #result-step #print-btn, .classic-flow #result-step #delete-session { min-height:58px; border-radius:30px; font-size:16px; }
+
+.classic-flow #photo-strip { padding:10px; border-radius:18px; background:#e6e5df; }
+.classic-flow .photo-slot { aspect-ratio:1; display:grid; place-items:center; border:1px dashed #aaa99f; border-radius:10px; color:#696963; font:12px ui-monospace,SFMono-Regular,monospace; overflow:hidden; }
+.classic-flow .photo-slot img { width:100%; height:100%; object-fit:cover; }
+.classic-flow .photo-slot.is-ready { border:2px solid #242422; }
