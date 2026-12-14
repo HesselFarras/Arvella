@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="id">
 <head><link rel="manifest" href="/manifest.webmanifest"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">@vite(['resources/css/app.css','resources/js/app.js'])<title>Organizer — Arvella</title></head>
-<body class="min-h-screen bg-[#fcf9f3] text-[#241e1a]">
-<main class="mx-auto max-w-3xl px-5 py-8">
-<header class="flex items-center justify-between border-b border-[#e3d8c8] pb-5">
-<a href="/" class="font-serif text-3xl text-[#6e2509]">Arvella</a>
+<body class="admin-page">
+<main class="admin-shell">
+<header class="admin-header">
+<a href="/" class="admin-brand">arvella.</a>
 <form method="POST" action="/logout">@csrf<button class="text-sm font-bold text-[#8c3b1e]">Keluar</button></form>
 </header>
 <section class="py-10">
