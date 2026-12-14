@@ -52,7 +52,7 @@ class ApiController extends Controller
         abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
         $data['signal']['id'] ??= (string) Str::uuid();
         DB::transaction(function () use ($data, $request, $token): void {
-            $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->lockForUpdate()->firstOrFail();
+            $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
             if ($data['role'] === 'host') {
                 $key = $request->header('X-Duo-Host-Key');
                 abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
