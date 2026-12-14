@@ -15,7 +15,7 @@
     <div class="strip strip-one"><div class="memory m1"></div><div class="memory m2"></div><div class="memory m3"></div><div class="memory m4"></div><b>Arvella</b></div>
     <div class="strip strip-two"><div class="memory m5"></div><div class="memory m6"></div><div class="memory m7"></div><div class="memory m8"></div><b>Arvella</b></div>
   </section>
-  <nav class="landing-actions" aria-label="Pilihan mulai"><a class="action-primary" href="{{ url('/start') }}">Mulai dari kamera</a><a class="action-secondary" href="{{ url('/duo') }}">Buat ruang duo</a><a class="action-link" href="{{ url('/how-it-works') }}">Bagaimana cara kerjanya?</a></nav>
+  <nav class="landing-actions" aria-label="Informasi"><a class="action-link" href="{{ url('/how-it-works') }}">Bagaimana cara kerjanya?</a></nav>
   <section class="mode-grid" aria-label="Pilih pengalaman">
     <a class="mode-card mode-card-featured" href="{{ url('/duo') }}"><span class="mode-label">POPULAR - LIVE</span><h2>Duo Live</h2><p>Call dan pose bareng, dengan countdown yang sinkron.</p><strong>Mulai duo <span aria-hidden="true">↗</span></strong></a>
     <a class="mode-card" href="{{ url('/start') }}"><span class="mode-label">PORTRAIT</span><h2>Solo Mode</h2><p>Photo booth sederhana untuk satu momen terbaikmu.</p><strong>Ambil foto <span aria-hidden="true">↗</span></strong></a>
