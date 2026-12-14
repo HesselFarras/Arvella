@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 $ownedEvent = function (string $eventCode) {
-    $event = Event::where('event_code', $eventCode)->firstOrFail();
+    $event = Event::whereRaw('lower(event_code) = ?', [mb_strtolower($eventCode)])->firstOrFail();
     Gate::authorize('view', $event);
 
     return $event;
@@ -57,6 +57,7 @@ Route::get('/how-it-works', fn () => view('how-it-works'));
 Route::get('/for-organizers', fn () => view('for-organizers'));
 Route::prefix('api')->middleware('throttle:60,1')->group(function () {
     Route::post('/duo/rooms', [ApiController::class, 'createDuoRoom'])->middleware('throttle:10,1');
+    Route::post('/duo/rooms/resolve', [ApiController::class, 'resolveDuoCode'])->middleware('throttle:30,1');
     Route::post('/duo/{token}/signal', [ApiController::class, 'duoSignal'])->middleware('throttle:120,1');
     Route::get('/duo/{token}/state', [ApiController::class, 'duoState'])->middleware('throttle:120,1');
     Route::post('/duo/{token}/report', [ApiController::class, 'reportDuo'])->middleware('throttle:5,1');

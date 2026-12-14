@@ -17,12 +17,22 @@ class ApiController extends Controller
 {
     public function createDuoRoom(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['nullable', 'string', 'max:40']]);
+        $data = $request->validate(['name' => ['nullable', 'string', 'max:40'], 'room_code' => ['nullable', 'alpha_num', 'min:4', 'max:12']]);
+        $roomCode = strtoupper($data['room_code'] ?? Str::upper(Str::random(6)));
+        abort_if(DB::table('duo_rooms')->where('room_code', $roomCode)->where('expires_at', '>', now())->exists(), 422, 'Kode room sudah dipakai.');
         $token = Str::random(48);
         $hostKey = Str::random(64);
-        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'host_key_hash' => hash('sha256', $hostKey), 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => $token, 'room_code' => $roomCode, 'host_key_hash' => hash('sha256', $hostKey), 'host_name' => $data['name'] ?? 'Guest', 'expires_at' => now()->addHours(2), 'created_at' => now(), 'updated_at' => now()]);
 
-        return response()->json(['token' => $token, 'host_key' => $hostKey, 'url' => 'https://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/duo/'.$token], 201);
+        return response()->json(['token' => $token, 'room_code' => $roomCode, 'host_key' => $hostKey, 'url' => 'https://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/duo/'.$token], 201);
+    }
+
+    public function resolveDuoCode(Request $request): JsonResponse
+    {
+        $data = $request->validate(['room_code' => ['required', 'alpha_num', 'min:4', 'max:12']]);
+        $room = DB::table('duo_rooms')->where('room_code', strtoupper($data['room_code']))->where('expires_at', '>', now())->firstOrFail();
+
+        return response()->json(['url' => 'https://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/duo/'.$room->token.'?guest=1']);
     }
 
     public function duoSignal(Request $request, string $token): JsonResponse
