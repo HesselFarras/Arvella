@@ -1,4 +1,4 @@
-const CACHE = 'arvella-shell-v3';
+const CACHE = 'arvella-shell-v4';
 const ASSETS = ['/', '/start', '/booth', '/manifest.webmanifest', '/icons/arvella.svg'];
 
 self.addEventListener('install', (event) => {
@@ -11,6 +11,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+    if (event.request.url.includes('/api/')) return;
     if (event.request.method !== 'GET') return;
     if (event.request.mode === 'navigate') {
         event.respondWith(fetch(event.request).then((response) => {
