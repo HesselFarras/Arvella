@@ -46,7 +46,7 @@ class ApiController extends Controller
             abort_unless(isset($data['signal']['description']) && is_array($data['signal']['description']) && in_array($data['signal']['description']['type'] ?? null, ['offer', 'answer'], true) && is_string($data['signal']['description']['sdp'] ?? null), 422, 'Description signal tidak valid.');
         }
         if ($data['signal']['type'] === 'candidate') {
-            abort_unless(isset($data['signal']['candidate']) && is_array($data['signal']['candidate']), 422, 'Candidate signal tidak valid.');
+            abort_unless(isset($data['signal']['candidate']), 422, 'Candidate signal tidak valid.');
         }
         $origin = $request->header('Origin');
         abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
