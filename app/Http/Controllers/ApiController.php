@@ -27,7 +27,9 @@ class ApiController extends Controller
 
     public function duoSignal(Request $request, string $token): JsonResponse
     {
-        $data = $request->validate(['role' => ['required', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40']]);
+        $data = $request->validate(['role' => ['nullable', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40']]);
+        $data['role'] ??= $request->header('X-Duo-Host-Key') ? 'host' : ($request->header('X-Duo-Guest-Key') ? 'guest' : null);
+        abort_unless($data['role'], 403, 'Role Duo tidak terdeteksi.');
         abort_if(strlen(json_encode($data['signal'])) > 65536, 422, 'Signal terlalu besar.');
         abort_unless(isset($data['signal']['type']) && is_string($data['signal']['type']) && in_array($data['signal']['type'], ['offer', 'answer', 'candidate'], true), 422, 'Tipe signal tidak valid.');
         if (in_array($data['signal']['type'], ['offer', 'answer'], true)) {
