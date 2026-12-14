@@ -25,7 +25,7 @@ Route::get('/result', fn () => view('guest', ['eventCode' => null, 'standalone' 
 Route::get('/print', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth/capture', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
-Route::get('/duo', fn () => view('duo'));
+Route::get('/duo', fn () => view('duo', ['token' => null]));
 Route::get('/duo/{token}', function (string $token) {
     if (request()->boolean('guest')) {
         return view('duo-guest', ['token' => $token]);
