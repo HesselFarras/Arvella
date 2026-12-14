@@ -68,6 +68,23 @@ class ApiFlowTest extends TestCase
         $this->getJson('/api/duo/'.$token.'/state')->assertNotFound();
     }
 
+    public function test_duo_room_code_resolves_to_guest_url(): void
+    {
+        $room = $this->postJson('/api/duo/rooms', ['name' => 'A', 'room_code' => 'KOPI27'])->assertCreated()->json();
+
+        $this->postJson('/api/duo/rooms/resolve', ['room_code' => 'kopi27'])
+            ->assertOk()
+            ->assertJsonPath('url', fn (string $url): bool => str_contains($url, '/duo/'.$room['token'].'?guest=1'));
+        $this->postJson('/api/duo/rooms/resolve', ['room_code' => 'INVALID'])->assertNotFound();
+    }
+
+    public function test_expired_duo_room_code_cannot_resolve(): void
+    {
+        DB::table('duo_rooms')->insert(['id' => (string) Str::uuid(), 'token' => str_repeat('b', 48), 'room_code' => 'EXPIRED', 'expires_at' => now()->subMinute(), 'created_at' => now(), 'updated_at' => now()]);
+
+        $this->postJson('/api/duo/rooms/resolve', ['room_code' => 'EXPIRED'])->assertNotFound();
+    }
+
     public function test_duo_signal_infers_host_role_from_host_key(): void
     {
         $room = $this->postJson('/api/duo/rooms')->assertCreated()->json();
