@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id">
 <head><link rel="manifest" href="/manifest.webmanifest">
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f4f3ef"><meta name="description" content="Arvella photo booth tanpa ribet.">@vite(['resources/css/app.css','resources/js/app.js'])<title>Arvella · Pembuka</title>

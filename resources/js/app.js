@@ -1,4 +1,4 @@
-﻿import QRCode from 'qrcode';
+import QRCode from 'qrcode';
 
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
 
@@ -75,7 +75,149 @@ const persistDecoration = (blob) => { clearTimeout(decorationTimer); if (decorat
 const bakeDecoration = async (tone = 'normal') => { const image = document.querySelector('#result-photo'); if (!image?.src) return; if (!decorationSource) decorationSource = image.src; const bitmap = await createImageBitmap(await fetch(decorationSource).then((response) => response.blob())); const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height + 100; const ctx = canvas.getContext('2d'); if (tone === 'mono') ctx.filter = 'grayscale(1)'; if (tone === 'soft') ctx.filter = 'sepia(.2) saturate(.8)'; ctx.drawImage(bitmap, 0, 0); ctx.filter = 'none'; ctx.strokeStyle = selectedFrame === 'vintage' ? '#c28b38' : '#d9f99d'; ctx.lineWidth = selectedFrame === 'vintage' ? 24 : 12; ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, bitmap.width - ctx.lineWidth, bitmap.height - ctx.lineWidth); if (selectedSticker) { ctx.fillStyle = '#c28b38'; ctx.font = 'bold 64px sans-serif'; ctx.fillText(selectedSticker, bitmap.width - 90, 80); } ctx.fillStyle = '#101b17'; ctx.fillRect(0, bitmap.height, canvas.width, 100); ctx.fillStyle = '#d9f99d'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('ARVELLA ✦ MAKE MOMENTS MEET', 24, bitmap.height + 60); const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png')); const url = URL.createObjectURL(blob); image.src = url; const download = document.querySelector('#download-photo'); download.href = url; download.download = 'arvella-photo.png'; download.classList.remove('hidden'); persistDecoration(blob); };
      document.querySelectorAll('.tone-btn').forEach((button) => button.addEventListener('click', () => { document.querySelectorAll('.tone-btn').forEach((item) => item.classList.toggle('active', item === button)); bakeDecoration(button.dataset.tone).catch(showError); })); document.querySelectorAll('.frame-btn').forEach((button) => button.addEventListener('click', () => { selectedFrame = button.dataset.frame; document.querySelectorAll('.frame-btn').forEach((item) => item.classList.toggle('active', item === button)); bakeDecoration().catch(showError); })); document.querySelectorAll('.sticker-btn').forEach((button) => button.addEventListener('click', () => { selectedSticker = button.dataset.sticker; document.querySelectorAll('.sticker-btn').forEach((item) => item.classList.toggle('active', item === button)); bakeDecoration().catch(showError); }));
      document.querySelector('#to-tags')?.addEventListener('click', () => { if (!photoReady) return; if (mode === 'booth') { step('result'); document.querySelector('#result-title').textContent = 'Your moment is ready ✦'; document.querySelector('#result-copy').textContent = 'Foto booth berhasil dibuat. Kamu bisa langsung cetak kenang-kenangan.'; } else step('tags'); });
-     document.querySelector('#refresh-radar-btn')?.addEventListener('click', () => loadRadarCandidates().catch(showError)); document.querySelector('#skip-radar-btn')?.addEventListener('click', () => step('result')); document.querySelector('#match-btn')?.addEventListener('click', async () => { const ids = [...document.querySelectorAll('.tag.selected')].map((button) => Number(button.dataset.tag)); if (!ids.length) return showError(new Error('Pilih minimal 1 interest.')); try { await api(`/api/sessions/${sessionId}/interests`, { method: 'POST', body: JSON.stringify({ tag_ids: ids }) }); if (mode === 'match' || mode === 'radar_match') { step('radar'); await loadRadarCandidates(); clearInterval(radarState.poll); radarState.poll = setInterval(checkRadarInbox, 2000); await checkRadarInbox(); return; } step('result'); } catch (error) { showError(error); } });
+     const radarState = {
+         poll: null,
+         outgoingId: null,
+         incomingId: null,
+         incomingRequesterId: null,
+         blockedIds: (() => { try { return JSON.parse(sessionStorage.getItem('arvella_blocked') || '[]'); } catch { return []; } })()
+     };
+
+     const loadRadarCandidates = async () => {
+         const list = document.querySelector('#radar-candidates-list');
+         if (!list) return;
+         try {
+             const data = await api(`/api/radar/candidates?blocked_ids=${encodeURIComponent(JSON.stringify(radarState.blockedIds))}`);
+             const candidates = data.candidates || [];
+             if (!candidates.length) {
+                 list.innerHTML = '<p class="text-sm text-white/50">Belum ada kandidat lain di sekitar. Menunggu pengunjung bergabung…</p>';
+                 return;
+             }
+             list.innerHTML = candidates.map((c) => `
+                 <div class="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-3" data-candidate-id="${esc(c.id)}">
+                     <div>
+                         <p class="font-bold text-white">${esc(c.display_name)}</p>
+                         <p class="text-xs text-lime-200/70">${(c.interests || []).map(esc).join(' · ') || 'Tanpa minat spesifik'}</p>
+                     </div>
+                     ${c.status === 'busy'
+                         ? '<span class="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-white/50">Sedang match</span>'
+                         : `<button type="button" class="invite-radar-btn rounded-xl bg-lime-300 px-3 py-1.5 text-xs font-black text-[#101b17]" data-id="${esc(c.id)}">Ajak Foto</button>`
+                     }
+                 </div>
+             `).join('');
+             list.querySelectorAll('.invite-radar-btn').forEach((btn) => {
+                 btn.onclick = async () => {
+                     const targetId = btn.dataset.id;
+                     btn.disabled = true;
+                     btn.textContent = 'Mengajak…';
+                     try {
+                         const res = await api('/api/radar/request', { method: 'POST', body: JSON.stringify({ target_id: targetId }) });
+                         radarState.outgoingId = res.request_id;
+                         const alert = document.querySelector('#radar-outgoing-alert');
+                         if (alert) alert.classList.remove('hidden');
+                     } catch (err) {
+                         showError(err);
+                         btn.disabled = false;
+                         btn.textContent = 'Ajak Foto';
+                     }
+                 };
+             });
+         } catch (err) {
+             showError(err);
+         }
+     };
+
+     const checkRadarInbox = async () => {
+         try {
+             const inbox = await api('/api/radar/inbox');
+             const incoming = inbox.incoming;
+             const outgoing = inbox.outgoing;
+
+             // Handle outgoing status
+             const outAlert = document.querySelector('#radar-outgoing-alert');
+             if (outgoing && outgoing.status === 'pending') {
+                 if (outAlert) outAlert.classList.remove('hidden');
+                 radarState.outgoingId = outgoing.request_id;
+             } else if (outgoing && outgoing.status === 'accepted' && outgoing.room_token) {
+                 if (outAlert) outAlert.classList.add('hidden');
+                 clearInterval(radarState.poll);
+                 window.location.href = `/duo/${outgoing.room_token}`;
+                 return;
+             } else {
+                 if (outAlert) outAlert.classList.add('hidden');
+                 radarState.outgoingId = null;
+             }
+
+             // Handle incoming modal
+             const inModal = document.querySelector('#radar-incoming-modal');
+             if (incoming && !radarState.blockedIds.includes(incoming.requester_id)) {
+                 radarState.incomingId = incoming.request_id;
+                 radarState.incomingRequesterId = incoming.requester_id;
+                 const nameEl = document.querySelector('#incoming-name');
+                 const tagsEl = document.querySelector('#incoming-interests');
+                 const timerEl = document.querySelector('#incoming-timer');
+                 if (nameEl) nameEl.textContent = incoming.display_name;
+                 if (tagsEl) tagsEl.textContent = (incoming.interests || []).join(' · ');
+                 if (timerEl) timerEl.textContent = incoming.expires_in;
+                 if (inModal) inModal.classList.remove('hidden');
+             } else {
+                 if (inModal) inModal.classList.add('hidden');
+                 radarState.incomingId = null;
+                 radarState.incomingRequesterId = null;
+             }
+         } catch {}
+     };
+
+     document.querySelector('#cancel-request-btn')?.addEventListener('click', async () => {
+         if (!radarState.outgoingId) return;
+         try {
+             await api('/api/radar/cancel', { method: 'POST', body: JSON.stringify({ request_id: radarState.outgoingId }) });
+             radarState.outgoingId = null;
+             document.querySelector('#radar-outgoing-alert')?.classList.add('hidden');
+         } catch (err) {
+             showError(err);
+         }
+     });
+
+     document.querySelector('#accept-match-btn')?.addEventListener('click', async () => {
+         if (!radarState.incomingId) return;
+         const btn = document.querySelector('#accept-match-btn');
+         if (btn) { btn.disabled = true; btn.textContent = 'Menghubungkan…'; }
+         try {
+             const res = await api('/api/radar/respond', { method: 'POST', body: JSON.stringify({ request_id: radarState.incomingId, action: 'accept' }) });
+             clearInterval(radarState.poll);
+             window.location.href = res.url || `/duo/${res.room_token}`;
+         } catch (err) {
+             showError(err);
+             if (btn) { btn.disabled = false; btn.textContent = 'Setuju & Masuk Duo →'; }
+         }
+     });
+
+     document.querySelector('#decline-match-btn')?.addEventListener('click', async () => {
+         if (!radarState.incomingId) return;
+         try {
+             await api('/api/radar/respond', { method: 'POST', body: JSON.stringify({ request_id: radarState.incomingId, action: 'decline' }) });
+             document.querySelector('#radar-incoming-modal')?.classList.add('hidden');
+             radarState.incomingId = null;
+         } catch (err) {
+             showError(err);
+         }
+     });
+
+     document.querySelector('#block-match-btn')?.addEventListener('click', async () => {
+         if (radarState.incomingRequesterId) {
+             radarState.blockedIds.push(radarState.incomingRequesterId);
+             sessionStorage.setItem('arvella_blocked', JSON.stringify(radarState.blockedIds));
+         }
+         if (radarState.incomingId) {
+             await api('/api/radar/respond', { method: 'POST', body: JSON.stringify({ request_id: radarState.incomingId, action: 'decline' }) }).catch(() => {});
+         }
+         document.querySelector('#radar-incoming-modal')?.classList.add('hidden');
+         radarState.incomingId = null;
+         loadRadarCandidates().catch(showError);
+     });
+
+     document.querySelector('#refresh-radar-btn')?.addEventListener('click', () => loadRadarCandidates().catch(showError)); document.querySelector('#skip-radar-btn')?.addEventListener('click', () => { clearInterval(radarState.poll); step('result'); }); document.querySelector('#match-btn')?.addEventListener('click', async () => { const ids = [...document.querySelectorAll('.tag.selected')].map((button) => Number(button.dataset.tag)); if (!ids.length) return showError(new Error('Pilih minimal 1 interest.')); try { await api(`/api/sessions/${sessionId}/interests`, { method: 'POST', body: JSON.stringify({ tag_ids: ids }) }); if (mode === 'match' || mode === 'radar_match') { step('radar'); await loadRadarCandidates(); clearInterval(radarState.poll); radarState.poll = setInterval(checkRadarInbox, 2000); await checkRadarInbox(); return; } step('result'); } catch (error) { showError(error); } });
     const pollPrintStatus = async () => { try { const jobs = await api(`/api/sessions/${sessionId}/print-status`); const latest = jobs[0]; if (!latest) return; const labels = { queued: 'Menunggu operator.', printing: 'Sedang dicetak.', done: 'Selesai dicetak ✓', failed: 'Cetak gagal. Hubungi operator.' }; document.querySelector('#print-status').textContent = labels[latest.status] || latest.status; if (!['done', 'failed'].includes(latest.status)) setTimeout(pollPrintStatus, 3000); } catch (error) { showError(error); } };
     document.querySelector('#print-btn')?.addEventListener('click', async () => { const button = document.querySelector('#print-btn'); try { button.disabled = true; button.textContent = 'Mengirim ke printer…'; const keyName = `arvella_print_key_${sessionId}`; const key = sessionStorage.getItem(keyName) || (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100); sessionStorage.setItem(keyName, key); const data = await api(`/api/sessions/${sessionId}/print`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ bluetooth_supported: 'bluetooth' in navigator }) }); document.querySelector('#print-status').textContent = data.fallback ? 'Masuk antrean. Tunjukkan kode ke stasiun cetak.' : 'Masuk antrean cetak.'; button.textContent = 'Terkirim ✓'; pollPrintStatus(); } catch (error) { button.disabled = false; button.textContent = 'Cetak foto'; showError(error); } });
     document.querySelector('#delete-session')?.addEventListener('click', async () => { if (!confirm('Hapus foto dan semua data sesi ini?')) return; try { await api(`/api/sessions/${sessionId}`, { method: 'DELETE' }); stream?.getTracks().forEach((track) => track.stop()); sessionStorage.removeItem('arvella_session'); sessionStorage.removeItem(`arvella_print_key_${sessionId}`); window.location.href = eventCode === 'demo' ? '/start' : `/event/${eventCode}`; } catch (error) { showError(error); } });
