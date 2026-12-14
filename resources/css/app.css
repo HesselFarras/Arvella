@@ -47,6 +47,14 @@ video { background: #241e1a; }
 .editorial-steps p { margin:8px 0 0; }
 .editorial-cta { display:inline-flex; min-height:50px; align-items:center; border-radius:25px; background:#242422; color:#f4f3ef; padding:0 24px; font-weight:700; text-decoration:none; }
 @media (max-width:640px) { .editorial-shell { width:min(100% - 40px, 720px); } .editorial-kicker { margin-top:42px; } }
+.duo-shell { max-width:760px; }
+.duo-shell > label { display:flex; max-width:680px; gap:10px; margin-top:22px; color:#696963; font-size:14px; line-height:1.6; }
+.duo-shell > div { max-width:680px; }
+.duo-shell input { min-height:50px; border-radius:14px; }
+.duo-shell button { min-height:50px; border-radius:25px; }
+.duo-shell video { border-radius:18px; }
+.duo-shell #status { color:#696963; }
+@media (max-width:640px) { .duo-shell { width:min(100% - 40px, 720px); } .duo-shell > div.grid { grid-template-columns:1fr; } .duo-shell > div.grid input, .duo-shell > div.grid button { width:100%; } }
 /* Figma Classic flow */
 .figma-screen { min-height: 100vh; background:#f4f3ef; color:#242422; }
 .figma-shell { width:min(100% - 48px, 720px); margin:auto; padding:22px 0 24px; }
