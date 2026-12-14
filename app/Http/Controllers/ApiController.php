@@ -37,8 +37,8 @@ class ApiController extends Controller
 
     public function duoSignal(Request $request, string $token): JsonResponse
     {
-        $data = $request->validate(['role' => ['nullable', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40']]);
-        $data['role'] ??= $request->header('X-Duo-Host-Key') ? 'host' : ($request->header('X-Duo-Guest-Key') ? 'guest' : null);
+        $data = $request->validate(['role' => ['nullable', 'in:host,guest'], 'signal' => ['required', 'array'], 'name' => ['nullable', 'string', 'max:40'], 'host_key' => ['nullable', 'string'], 'guest_key' => ['nullable', 'string']]);
+        $data['role'] ??= ($data['host_key'] ?? null) ? 'host' : (($data['guest_key'] ?? null) ? 'guest' : null);
         abort_unless($data['role'], 403, 'Role Duo tidak terdeteksi.');
         abort_if(strlen(json_encode($data['signal'])) > 65536, 422, 'Signal terlalu besar.');
         abort_unless(isset($data['signal']['type']) && is_string($data['signal']['type']) && in_array($data['signal']['type'], ['offer', 'answer', 'candidate'], true), 422, 'Tipe signal tidak valid.');
@@ -51,13 +51,13 @@ class ApiController extends Controller
         $origin = $request->header('Origin');
         abort_unless($origin === null || parse_url($origin, PHP_URL_HOST) === parse_url(config('app.url'), PHP_URL_HOST), 403, 'Origin tidak diizinkan.');
         $data['signal']['id'] ??= (string) Str::uuid();
-        DB::transaction(function () use ($data, $request, $token): void {
+        DB::transaction(function () use ($data, $token): void {
             $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
             if ($data['role'] === 'host') {
-                $key = $request->header('X-Duo-Host-Key');
+                $key = $data['host_key'] ?? null;
                 abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
             } else {
-                $key = $request->header('X-Duo-Guest-Key');
+                $key = $data['guest_key'] ?? null;
                 abort_unless($key, 403, 'Guest key tidak valid.');
                 $guestHash = hash('sha256', $key);
                 abort_if($room->status === 'full' && $room->guest_key_hash !== $guestHash, 409, 'Ruang sudah penuh.');
@@ -105,8 +105,9 @@ class ApiController extends Controller
 
     public function leaveDuo(Request $request, string $token): JsonResponse
     {
+        $data = $request->validate(['host_key' => ['required', 'string']]);
         $room = DB::table('duo_rooms')->where('token', $token)->firstOrFail();
-        $key = $request->header('X-Duo-Host-Key');
+        $key = $data['host_key'];
         abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
         DB::table('duo_rooms')->where('id', $room->id)->delete();
 

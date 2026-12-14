@@ -61,10 +61,9 @@ class ApiFlowTest extends TestCase
     {
         $room = $this->postJson('/api/duo/rooms', ['name' => 'A'])->assertCreated()->json();
         $token = $room['token'];
-        $headers = ['X-Duo-Host-Key' => $room['host_key']];
-        $this->withHeaders($headers)->postJson('/api/duo/'.$token.'/signal', ['role' => 'host', 'name' => 'A', 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])->assertOk()->assertJsonStructure(['signal_id']);
+        $this->postJson('/api/duo/'.$token.'/signal', ['role' => 'host', 'name' => 'A', 'host_key' => $room['host_key'], 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])->assertOk()->assertJsonStructure(['signal_id']);
         $this->getJson('/api/duo/'.$token.'/state')->assertOk()->assertJsonPath('host_signals.0.type', 'offer')->assertJsonPath('host_signals.0.id', fn ($id) => is_string($id));
-        $this->withHeaders($headers)->deleteJson('/api/duo/'.$token)->assertOk()->assertJson(['left' => true]);
+        $this->deleteJson('/api/duo/'.$token, ['host_key' => $room['host_key']])->assertOk()->assertJson(['left' => true]);
         $this->getJson('/api/duo/'.$token.'/state')->assertNotFound();
     }
 
@@ -89,8 +88,7 @@ class ApiFlowTest extends TestCase
     {
         $room = $this->postJson('/api/duo/rooms')->assertCreated()->json();
 
-        $this->withHeader('X-Duo-Host-Key', $room['host_key'])
-            ->postJson('/api/duo/'.$room['token'].'/signal', ['signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['host_key' => $room['host_key'], 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])
             ->assertOk()
             ->assertJsonStructure(['signal_id']);
     }
@@ -99,10 +97,10 @@ class ApiFlowTest extends TestCase
     {
         $room = $this->postJson('/api/duo/rooms')->assertCreated()->json();
         $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'offer', 'description' => ['type' => 'offer', 'sdp' => 'v=0']]])->assertForbidden();
-        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'invalid', 'signal' => []])->assertUnprocessable();
-        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'unknown']])->assertUnprocessable();
-        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'offer']])->assertUnprocessable();
-        $this->withHeader('X-Duo-Host-Key', $room['host_key'])->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'signal' => ['type' => 'candidate']])->assertUnprocessable();
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'invalid', 'host_key' => $room['host_key'], 'signal' => []])->assertUnprocessable();
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'host_key' => $room['host_key'], 'signal' => ['type' => 'unknown']])->assertUnprocessable();
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'host_key' => $room['host_key'], 'signal' => ['type' => 'offer']])->assertUnprocessable();
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'host_key' => $room['host_key'], 'signal' => ['type' => 'candidate']])->assertUnprocessable();
     }
 
     public function test_expired_duo_room_is_inaccessible(): void

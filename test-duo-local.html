@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Duo Local Test</title>
+<h1>Duo WebRTC Test</h1>
+<p>Open this in two tabs. Tab 1 = host, Tab 2 = guest.</p>
+<button id=host>Be Host</button>
+<button id=guest>Be Guest</button>
+<pre id=log></pre>
+<script type=module>
+const log = msg => document.querySelector('#log').textContent += msg + '\n';
+let peer, dc;
+
+document.querySelector('#host').onclick = async () => {
+  log('HOST: creating peer');
+  peer = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  dc = peer.createDataChannel('test');
+  dc.onopen = () => log('HOST: datachannel open');
+  dc.onmessage = e => log('HOST: got message: ' + e.data);
+  peer.onicecandidate = e => { if(e.candidate) log('HOST candidate: ' + JSON.stringify(e.candidate)); };
+  await peer.setLocalDescription(await peer.createOffer());
+  log('HOST offer:\n' + JSON.stringify(peer.localDescription));
+  localStorage.setItem('duo_offer', JSON.stringify(peer.localDescription));
+  log('HOST: stored offer in localStorage. Switch to guest tab.');
+};
+
+document.querySelector('#guest').onclick = async () => {
+  log('GUEST: creating peer');
+  peer = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  peer.ondatachannel = e => {
+    dc = e.channel;
+    dc.onopen = () => log('GUEST: datachannel open');
+    dc.onmessage = e => log('GUEST: got message: ' + e.data);
+  };
+  peer.onicecandidate = e => { if(e.candidate) log('GUEST candidate: ' + JSON.stringify(e.candidate)); };
+  const offer = JSON.parse(localStorage.getItem('duo_offer'));
+  if(!offer) { log('GUEST: no offer found. Run host first.'); return; }
+  log('GUEST: got offer, setting remote description');
+  await peer.setRemoteDescription(offer);
+  await peer.setLocalDescription(await peer.createAnswer());
+  log('GUEST answer:\n' + JSON.stringify(peer.localDescription));
+  localStorage.setItem('duo_answer', JSON.stringify(peer.localDescription));
+  log('GUEST: stored answer. Switch back to host tab and paste this into console:\nawait peer.setRemoteDescription(JSON.parse(localStorage.getItem("duo_answer")))');
+};
+</script>
+</html>
