@@ -68,6 +68,9 @@ video { background: #241e1a; }
 .duo-shell button { min-height:50px; border-radius:25px; }
 .duo-shell video { border-radius:18px; }
 .duo-shell #status { color:#696963; }
+.duo-intro { max-width:560px; margin-top:12px; color:#696963; font-size:15px; line-height:1.7; }
+.duo-shell #consent { accent-color:#8c3b1e; }
+.duo-shell #name::placeholder, .duo-shell #room-code::placeholder { color:#9b9991; }
 @media (max-width:640px) { .admin-shell { width:min(100% - 40px, 920px); } .admin-layout { grid-template-columns:1fr; padding-top:28px; gap:22px; } .admin-sidebar nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:18px; } .admin-page h1, .admin-title { font-size:2.6rem!important; } .duo-shell { width:min(100% - 40px, 720px); } .duo-shell > div.grid { grid-template-columns:1fr; } .duo-shell > div.grid input, .duo-shell > div.grid button { width:100%; } }
 /* Figma Classic flow */
 .figma-screen { min-height: 100vh; background:#f4f3ef; color:#242422; }
