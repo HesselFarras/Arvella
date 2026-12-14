@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: arvella_test
+          POSTGRES_USER: arvella
+          POSTGRES_PASSWORD: arvella
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U arvella -d arvella_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:7F3Y9Qm7f0pV6Gv3b6t8bXyQhM5mK4dS2rT1uW0xYzA=
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: arvella_test
+      DB_USERNAME: arvella
+      DB_PASSWORD: arvella
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pgsql, pdo_pgsql
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: npm ci
+      - run: php artisan migrate --force
+      - run: php artisan test --compact
+      - run: vendor/bin/pint --test --format agent
+      - run: npm run build

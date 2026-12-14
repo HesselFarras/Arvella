@@ -1,9 +1,270 @@
-<!doctype html><html lang="id"><head><link rel="manifest" href="/manifest.webmanifest"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">@php($turnUrl = config('services.turn.url')) @php($turnUsername = config('services.turn.username')) @php($turnCredential = config('services.turn.credential')) @vite(['resources/css/app.css','resources/js/duo.js'])<script>window.ARVELLA_TURN_URL=@json($turnUrl);window.ARVELLA_TURN_USERNAME=@json($turnUsername);window.ARVELLA_TURN_CREDENTIAL=@json($turnCredential);</script><title>Duo - Arvella</title></head><body class="duo-figma"><main><header><a class="brand" href="/">arvella</a><span class="edition">DUO / BUAT RUANG</span></header><a class="back" href="/">← Kembali</a><h1>Miles apart, one little strip.</h1><p class="lead">Kirim undangan ke temanmu. Dua kamera, empat pose, satu kenangan bareng.</p><label class="field" for="name">NAMA TAMPILANMU<input id="name" type="text" placeholder="Nama tampilan" autocomplete="nickname"></label><input id="room-code" type="text" class="hidden" maxlength="12"><label class="field"><input id="consent" type="checkbox"> Saya 17+ dan setuju menyalakan kamera untuk sesi ini.</label><button id="start" class="primary" type="button">Buat ruang & undang teman</button><button id="join-code" class="ghost" type="button">Masuk dengan kode</button><section id="invite-panel" class="room-card hidden"><small>YOUR LITTLE ROOM</small><strong id="room-label">arvella / duo</strong><input id="invite" readonly><button id="copy" class="ghost" type="button">Salin tautan undangan</button></section><p id="status" class="note">Isi nama, lalu buat ruang.</p><video id="local" class="hidden" autoplay muted playsinline></video><video id="remote" class="hidden" autoplay muted playsinline></video><button id="capture" class="hidden" type="button">Ambil foto</button><button id="retry" class="hidden" type="button">Coba lagi</button><div id="strip"></div><canvas id="final-strip" class="hidden"></canvas><button id="download" class="hidden" type="button">Unduh PNG</button><button id="leave" class="hidden" type="button">Keluar</button><button id="report" class="hidden" type="button">Laporkan</button></main>
-<script type="module">window.addEventListener('duo-photo',e=>{try{const photo=JSON.parse(e.detail);if(photo.type!=='photo'||!Number.isInteger(photo.round)||photo.round<0||photo.round>3||typeof photo.data!=='string'||!photo.data.startsWith('data:image/'))return;if(remotePhotos[photo.round])return;remotePhotos[photo.round]=photo.data;const image=document.createElement('img');image.src=photo.data;image.className='mt-6 w-full';document.querySelector('#strip').append(image);renderFinal()}catch{}});let token='{{ $token }}';let role=location.search.includes('guest')?'guest':(token&&sessionStorage.getItem('arvella_duo_host_key_'+token)?'host':'guest');let timer;let polling=false;let round=0;const recordDuoMetric=(type)=>fetch('/api/metrics',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({metric_type:type,mode:'invite'})}).catch(()=>{});const localPhotos=[];const remotePhotos={};const renderFinal=()=>{if(localPhotos.length<4||Object.keys(remotePhotos).length<4)return;const canvas=document.querySelector('#final-strip'),ctx=canvas.getContext('2d'),cellW=450,cellH=330;canvas.width=cellW*2;canvas.height=cellH*4;const draw=(src,x,y)=>new Promise(resolve=>{const image=new Image();image.onload=()=>{const scale=Math.max(cellW/image.width,cellH/image.height),w=image.width*scale,h=image.height*scale;ctx.drawImage(image,x+(cellW-w)/2,y+(cellH-h)/2,w,h);resolve()};image.onerror=resolve;image.src=src});Promise.all([...Array(4)].flatMap((_,i)=>[draw(localPhotos[i],0,i*cellH),draw(remotePhotos[i],cellW,i*cellH)])).then(()=>{canvas.classList.remove('hidden');if(!window.__duoStripRecorded){window.__duoStripRecorded=true;recordDuoMetric('strip_completed')}const button=document.querySelector('#download');button.classList.remove('hidden');button.onclick=()=>{const link=document.createElement('a');link.download='arvella-duo-strip.png';link.href=canvas.toDataURL('image/png');link.click();recordDuoMetric('strip_downloaded')}})};document.querySelector('#report').onclick=async()=>{const reason=prompt('Alasan laporan (harassment, nudity, spam, underage, other):');if(!['harassment','nudity','spam','underage','other'].includes(reason))return;try{const response=await fetch(`/api/duo/${token}/report`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({reason})});if(!response.ok)throw new Error('Laporan gagal dikirim.');document.querySelector('#status').textContent='Laporan dicatat untuk ditindaklanjuti.'}catch(error){document.querySelector('#status').textContent=error.message}};document.querySelector('#leave').onclick=async()=>{clearInterval(timer);window.ArvellaDuo.disconnectDuo();if(role==='guest'){location.href='/';return}try{const response=await fetch(`/api/duo/${token}`,{method:'DELETE',headers:{'Accept':'application/json','X-Duo-Host-Key':sessionStorage.getItem(`arvella_duo_host_key_${token}`)||''}});if(!response.ok)throw new Error('Gagal keluar dari room.')}finally{location.href='/'}};document.querySelector('#join-code').onclick=async()=>{const code=document.querySelector('#room-code').value.trim();if(!code){document.querySelector('#status').textContent='Masukkan kode room terlebih dahulu.';return}try{const response=await fetch('/api/duo/rooms/resolve',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({room_code:code})});const data=await response.json();if(!response.ok)throw new Error(data.message||'Kode room tidak valid atau sudah kedaluwarsa.');location.href=data.url}catch(error){document.querySelector('#status').textContent=error.message}};document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(document.querySelector('#invite').value);document.querySelector('#status').textContent='Link undangan disalin.'}catch{document.querySelector('#status').textContent='Gagal menyalin. Salin link secara manual.'}};window.addEventListener('duo-connection-error',event=>{const button=document.querySelector('#capture');button.disabled=true;document.querySelector('#retry').classList.remove('hidden');document.querySelector('#status').textContent=`Koneksi terputus (${event.detail}). Tekan coba sambungkan lagi.`});window.addEventListener('duo-connection-ready',()=>{document.querySelector('#capture').disabled=false;document.querySelector('#retry').classList.add('hidden');document.querySelector('#status').textContent='Koneksi kamera siap.'});document.querySelector('#retry').onclick=()=>{window.location.reload()};document.querySelector('#start').onclick=async()=>{if(!document.querySelector('#consent').checked){document.querySelector('#status').textContent='Setujui penggunaan kamera terlebih dahulu.';return}const name=document.querySelector('#name').value.trim()||'Guest';if(!window.ArvellaDuo.duoSupport()){document.querySelector('#status').textContent='Browser tidak mendukung kamera atau WebRTC.';return}try{if(!token){const room=await window.ArvellaDuo.createDuoRoom(name,document.querySelector('#room-code').value.trim());token=room.token;role='host';sessionStorage.setItem('arvella_duo_host_key_'+room.token,room.host_key);window.location.href=`/duo/${token}`;return;sessionStorage.setItem('arvella_duo_host_key_'+room.token,room.host_key)}const stream=await window.ArvellaDuo.connectDuo(token,role,name,s=>{const video=document.querySelector('#remote');video.srcObject=s;video.classList.remove('hidden')},s=>{const video=document.querySelector('#local');video.srcObject=s;video.classList.remove('hidden');document.querySelector('#status').textContent='Kamera siap.'}); if (role==='host') sessionStorage.setItem('arvella_duo_host_key_'+token, window.ArvellaDuo.getHostKey() || sessionStorage.getItem('arvella_duo_host_key_'+token) || '');document.querySelector('#local').srcObject=stream;document.querySelector('#capture').classList.remove('hidden');document.querySelector('#status').textContent=role==='host'?'Kamera siap. Menunggu perangkat kedua terhubung.':'Kamera siap. Menunggu host terhubung.';timer=setInterval(async()=>{if(polling)return;polling=true;try{const roomState=await window.ArvellaDuo.pollDuo(token,role);if(roomState.guest_name&&role==='host')document.querySelector('#status').textContent=`${roomState.guest_name} masuk ruang.`}catch(error){document.querySelector('#status').textContent=error.message}finally{polling=false}},1000)}catch(error){document.querySelector('#status').textContent=error.message}};document.querySelector('#capture').onclick=async()=>{const captureButton=document.querySelector('#capture');if(captureButton.disabled)return;captureButton.disabled=true;for(const value of [3,2,1]){document.querySelector('#status').textContent=value;await new Promise(resolve=>setTimeout(resolve,700))}const video=document.querySelector('#local'),canvas=document.createElement('canvas');if(!video.videoWidth||!video.videoHeight){document.querySelector('#status').textContent='Kamera belum siap.';captureButton.disabled=false;return}const scale=Math.min(1,720/video.videoWidth);canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);try{await window.ArvellaDuo.sendDuoPhoto(data, round)}catch(error){document.querySelector('#status').textContent=error.message;captureButton.disabled=false;return}localPhotos[round]=data;round++;document.querySelector('#capture').textContent=round<4?`Ambil foto ${round + 1}/4`:'Selesai';if(round>=4)captureButton.classList.add('hidden');else captureButton.disabled=false;const image=document.createElement('img');image.src=data;image.className='mt-6 w-full';document.querySelector('#strip').append(image);document.querySelector('#status').textContent='Foto lokal siap. Sinkronisasi strip duo menyusul.'};</script></body></html>
+<!doctype html><html lang="id"><head><link rel="manifest" href="/manifest.webmanifest"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f4f3ef">@php($turnUrl = config('services.turn.url')) @php($turnUsername = config('services.turn.username')) @php($turnCredential = config('services.turn.credential')) @vite(['resources/css/app.css','resources/js/duo.js'])<script>window.ARVELLA_TURN_URL=@json($turnUrl);window.ARVELLA_TURN_USERNAME=@json($turnUsername);window.ARVELLA_TURN_CREDENTIAL=@json($turnCredential);</script><title>Duo - Arvella</title></head><body class="duo-figma"><main><header><a class="brand" href="/">arvella</a><span class="edition" id="edition">DUO / BUAT RUANG</span></header>
+<section id="create-panel"><a class="back" href="/">← Kembali</a><h1>Miles apart,<br>one little strip.</h1><p class="lead">Kirim undangan ke temanmu. Dua kamera, empat pose, satu kenangan bareng.</p><figure class="hero"><img src="/assets/figma/classic-template.png" alt="Dua teman berpose di photobooth"></figure><label class="field" for="name">NAMA TAMPILANMU<input id="name" type="text" placeholder="Nama tampilan" autocomplete="nickname"></label><input id="room-code" type="text" class="hidden" maxlength="12"><button id="start" class="primary" type="button">Buat ruang & undang teman →</button><p class="fine">Hanya untuk 2 orang. Link berakhir setelah sesi selesai.<br>Kamera belum menyala sebelum kalian setuju.</p><p class="kicker">NO SIGN-UP, JUST SHOW UP.</p></section>
+<section id="invite-panel" class="hidden"><a class="back" href="/">← Kembali</a><h1>A seat for<br>your person.</h1><p class="lead" id="seat-copy">Ruang untuk satu orang tersayang. Undang temanmu, lalu masuk bersama.</p><section class="room-card"><small>YOUR LITTLE ROOM &nbsp;/&nbsp; <span id="room-code-label"></span></small><strong id="room-label">arvella / duo</strong><input id="invite" readonly><button id="copy" class="ghost" type="button">Salin tautan undangan</button></section><h2>Sebelum kameranya tersambung...</h2><p class="lead">Hanya nama tampilan yang dibagikan. Video live tidak direkam. Kalian berdua harus setuju dulu. Bisa keluar, blokir, atau lapor kapan saja.</p><p id="guest-ready" class="demo hidden"></p><label class="consent"><input id="consent" type="checkbox"><span>Aku berusia 17+ dan setuju menyalakan kamera serta terhubung untuk sesi ini.</span></label><button id="enter" class="primary" type="button">Setuju & masuk berdua →</button><button id="upload-link" class="link" type="button">Kamera bermasalah? Ikut dengan unggah foto</button><a class="link" href="/privacy">Baca kebijakan privasi</a></section>
+<section id="live-panel" class="hidden"><h1>Different places.<br>Same us.</h1><p id="pair-status" class="pair"><i></i> Menunggu perangkat kedua.</p><div class="stage"><video id="local" autoplay muted playsinline></video><video id="remote" autoplay muted playsinline></video><b class="pill">LOOK HERE · SMILE</b><span id="name-local" class="tag tag-left"></span><span id="name-remote" class="tag tag-right">Tamu</span></div><p class="script">four poses, one little strip</p><div id="poses" class="poses"><span>1</span><span>2</span><span>3</span><span>4</span></div><button id="capture" class="primary" disabled type="button">Siap? Mulai foto bareng →</button><div class="links"><button id="copy-live" type="button">Salin undangan</button><button id="upload-live" type="button">Unggah foto ↗</button></div><div class="actions"><button id="leave" type="button">← Keluar ruang</button><button id="report" type="button">Blokir / lapor</button></div><button id="retry" class="ghost hidden" type="button">Coba sambungkan lagi</button><p id="status" class="note"></p></section>
+<section id="count-panel" class="hidden"><h1 id="count-title">Strike a little pose.</h1><p id="count-copy" class="lead center">Lihat ke kamera. Jadi diri sendiri aja.</p><div class="stage"><video id="local-count" autoplay muted playsinline></video><video id="remote-count" autoplay muted playsinline></video><b class="pill">LOOK HERE · SMILE</b><span id="name-local-count" class="tag tag-left"></span><span id="name-remote-count" class="tag tag-right">Tamu</span><em id="count-num"></em></div><p class="shot"><small>FOTO</small> <strong id="shot-no">I</strong> <small>/ 4</small></p><p id="shot-line" class="script">Empat momen, satu cerita.</p><button id="cancel-count" class="ghost" type="button">Batalkan hitung mundur</button><div class="actions"><button id="leave-count" type="button">← Keluar ruang</button><button id="report-count" type="button">Blokir / lapor</button></div></section>
+<section id="upload-panel" class="hidden"><a class="back" id="upload-back" href="#">← Kembali</a><h1>Bring your own memories.</h1><p class="lead">Kamera ditolak atau sedang tidak tersedia? Pakai 4 foto dari galerimu. Tetap bisa ikut seru.</p><div class="grid4"><label>1<input id="file-1" type="file" accept="image/jpeg,image/png"><img alt=""></label><label>2<input id="file-2" type="file" accept="image/jpeg,image/png"><img alt=""></label><label>3<input id="file-3" type="file" accept="image/jpeg,image/png"><img alt=""></label><label>4<input id="file-4" type="file" accept="image/jpeg,image/png"><img alt=""></label></div><p class="kicker">JPG / PNG · MAKS. 10 MB PER FOTO</p><button id="use-uploads" class="primary" type="button" disabled>Pakai 4 foto ini →</button><p class="fine">Foto tetap diproses di browser, bukan di server.</p></section>
+<section id="result-panel" class="hidden"><h1>Fresh from the booth.</h1><p class="lead center">Empat pose, satu cerita. Ini punya kamu.</p><div class="print"><canvas id="final-strip"></canvas></div><p class="fine">Dekorasi & simpan versi kamu sendiri.</p><div class="result-actions"><button id="decorate" class="primary" type="button">Beri sentuhan ◆</button><button id="download" class="ghost" type="button">Unduh PNG ↓</button></div><button id="print" class="ghost" type="button">Cetak di booth ↗</button><button id="retake" class="link" type="button">← Jepret ulang</button></section>
+<section id="decor-panel" class="hidden"><a class="back" id="decor-back" href="#">← Batal edit</a><h1>Make it yours.</h1><div class="print"><canvas id="decor-preview"></canvas></div><p class="kicker">SALINAN PRIBADI · PERUBAHAN LANGSUNG TERLIHAT</p><p class="group">01 Bingkai</p><div class="choices" id="frame-choices"><button type="button" data-frame="thin" aria-pressed="true">Classic thin</button><button type="button" data-frame="thick">Vintage thick</button></div><p class="group">02 Nada foto</p><div class="choices" id="tone-choices"><button type="button" data-tone="mono" aria-pressed="true">Original B&W</button><button type="button" data-tone="soft">Soft matte</button><button type="button" data-tone="contrast">High contrast</button></div><p class="group">03 Sentuhan akhir</p><div class="choices"><button type="button" data-finish="none" aria-pressed="true">Apa adanya</button><button type="button" data-finish="star">◆ Starry moments</button></div><button id="save-decor" class="primary" type="button">Simpan hasil ↓</button></section>
+<div id="strip" class="hidden"></div>
+<dialog id="leave-dialog"><h2>Leave this little room?</h2><p>Kameramu akan dimatikan dan temanmu diberi tahu bahwa kamu keluar.</p><button id="leave-yes" class="primary" type="button">Ya, keluar ruang</button><button id="leave-no" class="ghost" type="button">Tetap di sini</button></dialog>
+<dialog id="report-dialog"><h2>Your comfort comes first.</h2><p>Blokir akan mengakhiri sesi ini. Laporan diteruskan ke penyelenggara.</p><button id="block-yes" class="primary" type="button">Blokir & keluar</button><button id="report-yes" class="ghost" type="button">Laporkan & akhiri sesi</button><button id="report-no" class="link" type="button">Batal</button></dialog>
+<script type="module">
+const roman = ['I','II','III','IV'];
+let token = @json($token);
+const invited = @json($guest ?? false) || location.search.includes('guest');
+let role = invited ? 'guest' : (token && sessionStorage.getItem('arvella_duo_host_key_' + token) ? 'host' : 'guest');
+let timer, polling = false, round = 0, counting = false;
+const localPhotos = [], remotePhotos = {};
+const uploads = [null, null, null, null];
+const decor = { frame: 'thin', tone: 'mono', finish: 'none' };
+const $ = (s) => document.querySelector(s);
+const show = (id) => ['create-panel','invite-panel','live-panel','count-panel','upload-panel','result-panel','decor-panel'].forEach((panel) => $(`#${panel}`).classList.toggle('hidden', panel !== id));
+const edition = (text) => { $('#edition').textContent = text; };
+const status = (text) => { $('#status').textContent = text; };
+const myName = () => $('#name').value.trim() || 'Kamu';
+const record = (type) => fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ metric_type: type, mode: 'invite' }) }).catch(() => {});
+const markPose = () => $('#poses').querySelectorAll('span').forEach((span, index) => span.classList.toggle('done', index < round));
+const paintNames = () => { $('#name-local').textContent = $('#name-local-count').textContent = myName(); };
+const mirror = () => { $('#local-count').srcObject = $('#local').srcObject; $('#remote-count').srcObject = $('#remote').srcObject; };
+const fileToData = (file) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
 
+const drawCell = (ctx, src, x, y, w, h) => new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+        const scale = Math.max(w / image.width, h / image.height);
+        const dw = image.width * scale, dh = image.height * scale;
+        ctx.save();
+        if (decor.tone === 'mono') { ctx.filter = 'grayscale(1)'; }
+        if (decor.tone === 'soft') { ctx.filter = 'sepia(.35) contrast(.9)'; }
+        if (decor.tone === 'contrast') { ctx.filter = 'grayscale(1) contrast(1.4)'; }
+        ctx.drawImage(image, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+        ctx.restore();
+        resolve();
+    };
+    image.onerror = resolve;
+    image.src = src;
+});
 
+const renderStrip = (canvas) => {
+    const ctx = canvas.getContext('2d');
+    const pad = decor.frame === 'thick' ? 28 : 14;
+    const cellW = 220, cellH = 150;
+    canvas.width = cellW * 2 + pad * 2;
+    canvas.height = cellH * 4 + pad * 2 + 36;
+    ctx.fillStyle = '#242422';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    return Promise.all([...Array(4)].flatMap((_, index) => [
+        drawCell(ctx, localPhotos[index], pad, pad + index * cellH, cellW, cellH),
+        drawCell(ctx, remotePhotos[index], pad + cellW, pad + index * cellH, cellW, cellH),
+    ])).then(() => {
+        ctx.fillStyle = '#f4f3ef';
+        ctx.font = "500 16px Georgia, serif";
+        ctx.textAlign = 'center';
+        ctx.fillText('arvella', canvas.width / 2, canvas.height - 14);
+        if (decor.finish === 'star') {
+            ctx.font = '20px Georgia, serif';
+            ctx.fillText('◆', pad + 8, pad + 22);
+            ctx.fillText('◆', canvas.width - pad - 8, canvas.height - 48);
+        }
+    });
+};
 
+const renderFinal = () => {
+    if (localPhotos.filter(Boolean).length < 4 || Object.keys(remotePhotos).length < 4) { return; }
+    renderStrip($('#final-strip')).then(() => {
+        show('result-panel');
+        edition('04 / FRESHLY PRINTED');
+        if (!window.__duoStripRecorded) { window.__duoStripRecorded = true; record('strip_completed'); }
+    });
+};
 
+const resetShoot = () => {
+    round = 0;
+    localPhotos.length = 0;
+    Object.keys(remotePhotos).forEach((key) => delete remotePhotos[key]);
+    markPose();
+    $('#capture').disabled = false;
+    show('live-panel');
+    edition('DUO / LIVE');
+};
 
+const shoot = async () => {
+    const video = $('#local');
+    if (!video.videoWidth) { status('Kamera belum siap.'); return; }
+    const scale = Math.min(1, 720 / video.videoWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL('image/jpeg', .72);
+    try { await window.ArvellaDuo.sendDuoPhoto(data, round); } catch (error) { status(error.message); return; }
+    localPhotos[round] = data;
+    round += 1;
+    markPose();
+    renderFinal();
+};
 
+const countdown = async () => {
+    if (counting || $('#capture').disabled && round === 0) { return; }
+    counting = true;
+    mirror();
+    show('count-panel');
+    edition('SESI BERLANGSUNG');
+    for (const value of [3, 2, 1]) {
+        if (!counting) { return; }
+        $('#count-num').textContent = value;
+        $('#count-title').textContent = 'Strike a little pose.';
+        $('#count-copy').textContent = 'Lihat ke kamera. Jadi diri sendiri aja.';
+        await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    if (!counting) { return; }
+    $('#count-num').textContent = '';
+    await shoot();
+    counting = false;
+    if (round >= 4) { return; }
+    show('count-panel');
+    $('#count-title').textContent = 'A little flash...';
+    $('#count-copy').textContent = 'Jangan ke mana-mana, fotomu sedang diambil.';
+    $('#shot-no').textContent = roman[round] ?? round + 1;
+    $('#shot-line').textContent = `Jepretan ${round} tersimpan. Senyum lagi!`;
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    if (round < 4) { countdown(); }
+};
 
+const connect = async () => {
+    if (!$('#consent').checked) { status('Setujui penggunaan kamera terlebih dahulu.'); show('invite-panel'); return; }
+    const name = myName();
+    if (!window.ArvellaDuo.duoSupport()) { status('Browser tidak mendukung kamera atau WebRTC.'); return; }
+    try {
+        const stream = await window.ArvellaDuo.connectDuo(token, role, name, (remote) => {
+            $('#remote').srcObject = remote;
+            $('#remote-count').srcObject = remote;
+            $('#remote').play().catch(() => {});
+        }, (local) => {
+            $('#local').srcObject = local;
+            $('#local-count').srcObject = local;
+            status('Kamera siap.');
+        });
+        if (role === 'host') { sessionStorage.setItem('arvella_duo_host_key_' + token, window.ArvellaDuo.getHostKey() || sessionStorage.getItem('arvella_duo_host_key_' + token) || ''); }
+        $('#local').srcObject = stream;
+        paintNames();
+        show('live-panel');
+        edition('DUO / LIVE');
+        $('#capture').classList.remove('hidden');
+        status(role === 'host' ? 'Menunggu perangkat kedua.' : 'Menunggu host.');
+        timer = setInterval(async () => {
+            if (polling) { return; }
+            polling = true;
+            try {
+                const room = await window.ArvellaDuo.pollDuo(token, role);
+                if (room.guest_name) {
+                    $('#name-remote').textContent = $('#name-remote-count').textContent = room.guest_name;
+                    $('#pair-status').innerHTML = `<i class="on"></i> 2/2 TERSAMBUNG · ${myName().toUpperCase()} & ${room.guest_name.toUpperCase()}`;
+                    $('#capture').disabled = false;
+                }
+            } catch (error) { status(error.message); } finally { polling = false; }
+        }, 1000);
+    } catch (error) { status(error.message); show('invite-panel'); }
+};
+
+window.addEventListener('duo-photo', (event) => {
+    try {
+        const photo = JSON.parse(event.detail);
+        if (photo.type !== 'photo' || !Number.isInteger(photo.round) || photo.round < 0 || photo.round > 3) { return; }
+        if (typeof photo.data !== 'string' || !photo.data.startsWith('data:image/') || remotePhotos[photo.round]) { return; }
+        remotePhotos[photo.round] = photo.data;
+        renderFinal();
+    } catch {}
+});
+window.addEventListener('duo-connection-error', (event) => { $('#capture').disabled = true; $('#retry').classList.remove('hidden'); status(`Koneksi terputus (${event.detail}).`); });
+window.addEventListener('duo-connection-ready', () => { $('#retry').classList.add('hidden'); status('Koneksi kamera siap.'); });
+
+$('#start').onclick = async () => {
+    const name = myName();
+    if (!window.ArvellaDuo.duoSupport()) { status('Browser tidak mendukung kamera atau WebRTC.'); return; }
+    try {
+        if (!token) {
+            const room = await window.ArvellaDuo.createDuoRoom(name, '');
+            token = room.token;
+            role = 'host';
+            sessionStorage.setItem('arvella_duo_host_key_' + room.token, room.host_key);
+            history.replaceState({}, '', `/duo/${token}`);
+            $('#invite').value = room.url;
+            $('#room-label').textContent = `arvella / duo / ${(room.room_code || token).toString().slice(0, 8)}`;
+            $('#room-code-label').textContent = room.room_code || '';
+        }
+        $('#seat-copy').textContent = `Ruang untuk ${name} & satu orang tersayang. Undang temanmu, lalu masuk bersama.`;
+        show('invite-panel');
+        edition('DUO / RUANG SIAP');
+    } catch (error) { status(error.message); }
+};
+$('#copy').onclick = $('#copy-live').onclick = async () => { try { await navigator.clipboard.writeText($('#invite').value); status('Tautan undangan tersalin.'); } catch { status('Gagal menyalin. Salin tautan secara manual.'); } };
+$('#enter').onclick = () => connect();
+$('#capture').onclick = () => countdown();
+$('#cancel-count').onclick = () => { counting = false; show('live-panel'); edition('DUO / LIVE'); };
+$('#retry').onclick = () => window.location.reload();
+$('#retake').onclick = () => resetShoot();
+
+const askLeave = () => $('#leave-dialog').showModal();
+const doLeave = async () => {
+    clearInterval(timer);
+    window.ArvellaDuo.disconnectDuo();
+    if (role !== 'host' || !token) { location.href = '/'; return; }
+    try { await fetch(`/api/duo/${token}`, { method: 'DELETE', headers: { 'Accept': 'application/json', 'X-Duo-Host-Key': sessionStorage.getItem(`arvella_duo_host_key_${token}`) || '' } }); } finally { location.href = '/'; }
+};
+$('#leave').onclick = $('#leave-count').onclick = askLeave;
+$('#leave-yes').onclick = doLeave;
+$('#leave-no').onclick = () => $('#leave-dialog').close();
+
+const askReport = () => $('#report-dialog').showModal();
+const sendReport = async (reason) => {
+    try {
+        const response = await fetch(`/api/duo/${token}/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ reason }) });
+        if (!response.ok) { throw new Error('Laporan gagal dikirim.'); }
+    } catch (error) { status(error.message); }
+    doLeave();
+};
+$('#report').onclick = $('#report-count').onclick = askReport;
+$('#block-yes').onclick = () => doLeave();
+$('#report-yes').onclick = () => sendReport('other');
+$('#report-no').onclick = () => $('#report-dialog').close();
+
+const openUpload = () => { show('upload-panel'); edition('ALTERNATIF KAMERA'); };
+$('#upload-link').onclick = $('#upload-live').onclick = openUpload;
+$('#upload-back').onclick = (event) => { event.preventDefault(); show(token ? 'live-panel' : 'invite-panel'); };
+[1, 2, 3, 4].forEach((slot) => {
+    $(`#file-${slot}`).onchange = async (event) => {
+        const file = event.target.files[0];
+        if (!file || file.size > 10 * 1024 * 1024) { status('Foto maksimal 10 MB.'); return; }
+        uploads[slot - 1] = await fileToData(file);
+        event.target.parentElement.querySelector('img').src = uploads[slot - 1];
+        $('#use-uploads').disabled = uploads.some((item) => !item);
+    };
+});
+$('#use-uploads').onclick = () => { uploads.forEach((data, index) => { localPhotos[index] = data; }); round = 4; renderFinal(); };
+
+$('#decorate').onclick = () => { renderStrip($('#decor-preview')); show('decor-panel'); edition('05 / YOUR FINAL TOUCH'); };
+$('#decor-back').onclick = (event) => { event.preventDefault(); show('result-panel'); edition('04 / FRESHLY PRINTED'); };
+document.querySelectorAll('.choices button').forEach((button) => {
+    button.onclick = () => {
+        button.parentElement.querySelectorAll('button').forEach((item) => item.setAttribute('aria-pressed', 'false'));
+        button.setAttribute('aria-pressed', 'true');
+        if (button.dataset.frame) { decor.frame = button.dataset.frame; }
+        if (button.dataset.tone) { decor.tone = button.dataset.tone; }
+        if (button.dataset.finish) { decor.finish = button.dataset.finish; }
+        renderStrip($('#decor-preview'));
+    };
+});
+$('#save-decor').onclick = () => { renderStrip($('#final-strip')).then(() => { show('result-panel'); edition('04 / FRESHLY PRINTED'); }); };
+$('#download').onclick = () => { const link = document.createElement('a'); link.download = 'arvella-duo-strip.png'; link.href = $('#final-strip').toDataURL('image/png'); link.click(); record('strip_downloaded'); };
+$('#print').onclick = () => window.print();
+
+if (token) {
+    $('#invite').value = `${location.origin}/duo/${token}?guest=1`;
+    show('invite-panel');
+    edition('DUO / RUANG SIAP');
+    if (role === 'host') { $('#consent').checked = true; }
+    if (invited) { $('#seat-copy').textContent = 'Ruang sudah siap. Setuju kamera, lalu masuk bersama.'; }
+}
+</script></body></html>

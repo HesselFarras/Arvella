@@ -10,6 +10,7 @@
 /.idea
 /.nova
 /.phpunit.cache
+/.openclaw
 /.vscode
 /.zed
 /auth.json
@@ -18,6 +19,7 @@
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage
+/supabase/.temp
 /storage/*.key
 /storage/pail
 /vendor
@@ -28,3 +30,5 @@ Thumbs.db
 
 .vercel
 .env*
+/tmp-*
+/memory/

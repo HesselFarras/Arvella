@@ -353,14 +353,53 @@ body:has(#local) #leave, body:has(#local) #report { background:#f4f3ef !importan
 .duo-figma .room-card { margin-top:26px; border:1px solid #cecec7; border-radius:16px; background:#fcfcf9; padding:16px; }
 .duo-figma .room-card small { color:#696963; font:10px ui-monospace,monospace; letter-spacing:.08em; }
 .duo-figma .room-card strong { display:block; margin:12px 0 14px; font:500 24px/1.2 'Libre Caslon Text',Georgia,serif; }
-.duo-figma .stage { margin-top:22px; display:grid; grid-template-columns:1fr 1fr; gap:8px; border-radius:18px; background:#e6e5df; padding:10px; }
-.duo-figma video { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:14px; background:#242422; }
+.duo-figma .hero { margin:22px 0 0; border-radius:16px; overflow:hidden; background:#e6e5df; }
+.duo-figma .hero img { width:100%; aspect-ratio:16/9; object-fit:cover; filter:grayscale(1); }
+.duo-figma .fine { margin-top:14px; color:#696963; font-size:12px; line-height:1.5; text-align:center; }
+.duo-figma .kicker { margin-top:28px; color:#8b8b82; font:10px ui-monospace,monospace; letter-spacing:.12em; text-align:center; }
+.duo-figma h2 { margin:28px 0 8px; font:500 22px/1.2 'Libre Caslon Text',Georgia,serif; }
+.duo-figma .consent { display:flex; gap:10px; align-items:flex-start; margin-top:18px; color:#242422; font-size:13px; line-height:1.45; text-align:left; }
+.duo-figma .consent input { margin-top:3px; }
+.duo-figma .link { display:block; width:100%; margin-top:14px; background:transparent; color:#696963; font-size:13px; text-align:center; text-decoration:none; }
+.duo-figma .demo { margin-top:16px; border-radius:12px; background:#e6e5df; padding:12px 14px; color:#242422; font-size:13px; }
+.duo-figma .center { text-align:center; }
+.duo-figma .pair { display:flex; align-items:center; gap:8px; margin-top:14px; color:#696963; font:11px ui-monospace,monospace; letter-spacing:.06em; }
+.duo-figma .pair i { width:8px; height:8px; border-radius:50%; background:#cecec7; }
+.duo-figma .pair i.on { background:#242422; }
+.duo-figma .stage { position:relative; margin-top:22px; display:grid; grid-template-columns:1fr 1fr; gap:6px; border-radius:18px; background:#e6e5df; padding:8px; overflow:hidden; }
+.duo-figma video { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:12px; background:#242422; }
+.duo-figma .pill { position:absolute; top:16px; left:50%; transform:translateX(-50%); border-radius:20px; background:#242422; color:#f4f3ef; padding:6px 12px; font:9px ui-monospace,monospace; letter-spacing:.08em; white-space:nowrap; }
+.duo-figma .tag { position:absolute; bottom:16px; border-radius:16px; background:#f4f3ef; color:#242422; padding:4px 12px; font-size:12px; }
+.duo-figma .tag-left { left:16px; }
+.duo-figma .tag-right { right:16px; }
+.duo-figma #count-num { position:absolute; inset:0; display:grid; place-items:center; color:#f4f3ef; font:500 96px/1 'Libre Caslon Text',Georgia,serif; text-shadow:0 2px 16px #0006; pointer-events:none; }
+.duo-figma .script { margin-top:18px; color:#696963; font:italic 18px/1.3 'Libre Caslon Text',Georgia,serif; text-align:center; }
+.duo-figma .shot { display:flex; justify-content:center; align-items:baseline; gap:10px; margin-top:18px; color:#696963; }
+.duo-figma .shot small { font:10px ui-monospace,monospace; letter-spacing:.1em; }
+.duo-figma .shot strong { color:#242422; font:500 28px/1 'Libre Caslon Text',Georgia,serif; }
 .duo-figma .poses { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:16px; }
 .duo-figma .poses span, .duo-figma .poses button { display:grid; place-items:center; height:42px; border:1px dashed #cecec7; border-radius:10px; color:#696963; background:transparent; }
 .duo-figma .poses span.done, .duo-figma .poses button.done { border-style:solid; border-color:#242422; color:#242422; }
+.duo-figma .links { display:flex; justify-content:space-between; margin-top:16px; }
+.duo-figma .links button { background:transparent; color:#696963; font-size:13px; }
 .duo-figma .actions { display:flex; justify-content:space-between; gap:12px; margin-top:18px; }
 .duo-figma .actions button { min-height:40px; background:transparent; color:#696963; font-size:13px; }
-.duo-figma #strip { display:none; }
-.duo-figma #final-strip:not(.hidden) { display:block; width:min(220px,70%); margin:24px auto 0; border:8px solid #242422; border-radius:8px; background:#242422; }
+.duo-figma .grid4 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:22px; border:1px solid #cecec7; border-radius:16px; padding:10px; }
+.duo-figma .grid4 label { position:relative; display:grid; place-items:center; aspect-ratio:1; border-radius:12px; background:#e6e5df; color:#696963; overflow:hidden; cursor:pointer; }
+.duo-figma .grid4 input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.duo-figma .grid4 img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.duo-figma .grid4 img:not([src]), .duo-figma .grid4 img[src=""] { display:none; }
+.duo-figma .print { margin-top:22px; border-radius:22px; background:#e6e5df; padding:28px 24px; }
+.duo-figma .print canvas { display:block; width:min(220px,70%); margin:auto; }
+.duo-figma .group { margin:22px 0 8px; color:#696963; font:12px ui-monospace,monospace; letter-spacing:.04em; }
+.duo-figma .choices { display:flex; flex-wrap:wrap; gap:8px; }
+.duo-figma .choices button { min-height:48px; border:1px solid #cecec7; border-radius:14px; background:#fcfcf9; color:#242422; padding:0 16px; }
+.duo-figma .choices button[aria-pressed="true"] { border-color:#242422; box-shadow:0 0 0 1px #242422; }
 .duo-figma .result-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.duo-figma .result-actions .primary, .duo-figma .result-actions .ghost { margin-top:8px; }
+.duo-figma dialog { width:min(340px,calc(100% - 32px)); border:0; border-radius:22px; background:#f4f3ef; padding:24px; color:#242422; }
+.duo-figma dialog::backdrop { background:#24242299; }
+.duo-figma dialog h2 { margin-top:0; }
+.duo-figma dialog p { color:#696963; font-size:14px; line-height:1.45; }
+.duo-figma #strip { display:none; }
 .duo-figma .hidden { display:none !important; }
