@@ -25,7 +25,14 @@ Route::get('/result', fn () => view('guest', ['eventCode' => null, 'standalone' 
 Route::get('/print', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth', fn () => view('access', ['eventCode' => null, 'standalone' => true]));
 Route::get('/photobooth/capture', fn () => view('guest', ['eventCode' => null, 'standalone' => true]));
-Route::get('/duo/{token?}', fn (?string $token = null) => view('duo', ['token' => $token]));
+Route::get('/duo', fn () => view('duo'));
+Route::get('/duo/{token}', function (string $token) {
+    if (request()->boolean('guest')) {
+        return view('duo-guest', ['token' => $token]);
+    }
+
+    return view('duo-room', ['token' => $token]);
+});
 Route::get('/event/{eventCode}', fn (string $eventCode) => view('access', ['eventCode' => $eventCode, 'standalone' => false]));
 Route::get('/event/{eventCode}/capture', fn (string $eventCode) => view('guest', ['eventCode' => $eventCode, 'standalone' => false]));
 Route::middleware('auth')->group(function () use ($ownedEvent) {
