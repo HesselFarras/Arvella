@@ -35,14 +35,16 @@ function normalizeSdp(description) {
     return description;
   }
 
-  const fixedSdp = description.sdp
-    .replace(/\r?\n/g, '\r\n')
-    .replace(/(a=max-message-size:\d+)([^\r\n]+)/g, '$1\r\n$2');
-  const withTrailingCrlf = fixedSdp.endsWith('\r\n') ? fixedSdp : `${fixedSdp}\r\n`;
+  const lines = description.sdp
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^[a-zA-Z]=.+$/.test(line));
 
   return {
     type: description.type,
-    sdp: withTrailingCrlf,
+    sdp: lines.length ? `${lines.join('\r\n')}\r\n` : description.sdp,
   };
 }
 
