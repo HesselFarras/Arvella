@@ -30,6 +30,22 @@ const api = (url, options = {}) =>
     return data;
   });
 
+function normalizeSdp(description) {
+  if (!description || typeof description.sdp !== 'string') {
+    return description;
+  }
+
+  const fixedSdp = description.sdp
+    .replace(/\r?\n/g, '\r\n')
+    .replace(/(a=max-message-size:\d+)([^\r\n]+)/g, '$1\r\n$2');
+  const withTrailingCrlf = fixedSdp.endsWith('\r\n') ? fixedSdp : `${fixedSdp}\r\n`;
+
+  return {
+    type: description.type,
+    sdp: withTrailingCrlf,
+  };
+}
+
 export async function createDuoRoom(name = 'Guest', roomCode = '') {
   const room = await api('/api/duo/rooms', {
     method: 'POST',
@@ -239,7 +255,7 @@ export async function pollDuo(token, role = state.role) {
         if (signal.type === 'offer' && currentRole === 'guest') {
           if (state.peer.remoteDescription === null) {
             await state.peer.setRemoteDescription(
-              new RTCSessionDescription(signal.description)
+              new RTCSessionDescription(normalizeSdp(signal.description))
             );
           }
 
@@ -274,7 +290,7 @@ export async function pollDuo(token, role = state.role) {
           state.peer.remoteDescription === null
         ) {
           await state.peer.setRemoteDescription(
-            new RTCSessionDescription(signal.description)
+            new RTCSessionDescription(normalizeSdp(signal.description))
           );
           console.log('[DUO] host setRemoteDescription(answer) success');
         } else if (signal.type === 'candidate' && signal.candidate) {
