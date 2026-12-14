@@ -48,7 +48,7 @@ jobs:
           cache: npm
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: npm ci
+      - run: npm run build
       - run: php artisan migrate --force
       - run: php artisan test --compact
       - run: vendor/bin/pint --test --format agent
-      - run: npm run build

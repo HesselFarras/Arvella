@@ -407,9 +407,9 @@ class ApiFlowTest extends TestCase
         $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
         $this->postJson('/api/events', ['name' => 'Modes Event', 'event_code' => 'modes-event'])->assertCreated();
         $this->getJson('/api/events/modes-event')->assertOk()
-            ->assertJsonPath('event.enable_single', 1)
-            ->assertJsonPath('event.enable_invite', 1)
-            ->assertJsonPath('event.enable_radar', 1);
+            ->assertJsonPath('event.enable_single', true)
+            ->assertJsonPath('event.enable_invite', true)
+            ->assertJsonPath('event.enable_radar', true);
     }
 
     public function test_frame_upload_rejects_wrong_dimensions_and_bad_type(): void
