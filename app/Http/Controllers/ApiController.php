@@ -625,7 +625,7 @@ class ApiController extends Controller
         $job = (string) Str::uuid();
         try {
             DB::transaction(function () use ($id, $event, $key, $job): void {
-                $used = DB::table('print_jobs')->where('guest_id', $id)->whereIn('status', ['queued', 'printing', 'done'])->lockForUpdate()->count();
+                $used = DB::table('print_jobs')->where('guest_id', $id)->whereIn('status', ['queued', 'printing', 'done'])->count();
                 abort_if($used >= $event->print_limit_per_guest, 422, 'Batas cetak sesi tercapai.');
                 DB::table('print_jobs')->insert(['id' => $job, 'event_id' => $event->id, 'guest_id' => $id, 'idempotency_key' => $key, 'status' => 'queued', 'created_at' => now(), 'updated_at' => now()]);
             });
