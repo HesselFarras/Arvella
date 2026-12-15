@@ -67,8 +67,12 @@ function dispatchShoot(payload) {
 }
 
 function handleChannelMessage(rawData) {
+  let dataToSend = rawData;
   try {
     const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (parsed) {
+      dataToSend = parsed;
+    }
     if (parsed && parsed.type === 'shoot-start') {
       dispatchShoot(parsed);
       return;
@@ -77,7 +81,7 @@ function handleChannelMessage(rawData) {
     // Bukan JSON kontrol, teruskan sebagai event foto
   }
 
-  window.dispatchEvent(new CustomEvent('duo-photo', { detail: rawData }));
+  window.dispatchEvent(new CustomEvent('duo-photo', { detail: dataToSend }));
 }
 
 export async function createDuoRoom(name = 'Guest', roomCode = '') {

@@ -366,6 +366,12 @@ const photoCount = () => {
 const renderFinal = () => {
     const { mine, theirs } = photoCount();
     if (mine < 4 || theirs < 4) return;
+    if (!$('#final-strip').width) {
+        $('#final-strip').width = 460;
+        $('#final-strip').height = 460;
+        $('#final-strip').style.maxWidth = '100%';
+        $('#final-strip').style.height = 'auto';
+    }
     renderStrip($('#final-strip')).then(() => {
         show('result-panel');
         edition('04 / FRESHLY PRINTED');
