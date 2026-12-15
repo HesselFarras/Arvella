@@ -14,13 +14,16 @@ const state = {
   isPolling: false,
 };
 
-const api = (url, options = {}) =>
-  fetch(url, {
+const api = (url, options = {}) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  return fetch(url, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
       ...options.headers,
     },
+    signal: controller.signal,
     ...options,
   }).then(async (response) => {
     const type = response.headers.get('content-type') || '';
@@ -29,7 +32,12 @@ const api = (url, options = {}) =>
       throw new Error(data.message || `Request gagal (${response.status})`);
     }
     return data;
-  });
+  }).catch((error) => {
+    if (error.name === 'AbortError') throw new Error('Server tidak merespons. Coba lagi.');
+    if (error instanceof TypeError) throw new Error('Koneksi gagal. Cek jaringan, lalu coba lagi.');
+    throw error;
+  }).finally(() => clearTimeout(timeout));
+};
 
 function normalizeSdp(description) {
   if (!description || typeof description.sdp !== 'string') {

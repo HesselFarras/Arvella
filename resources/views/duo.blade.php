@@ -610,18 +610,25 @@ window.addEventListener('duo-connection-ready', () => {
 });
 
 $('#start').onclick = async () => {
+    const button = $('#start');
     const name = myName();
     if (!window.ArvellaDuo) {
-        status('Script Duo belum termuat.');
+        status('Script Duo belum termuat. Refresh halaman, lalu coba lagi.');
         return;
     }
     if (!window.ArvellaDuo.duoSupport()) {
         status('Browser tidak mendukung kamera atau WebRTC.');
         return;
     }
+    if (button.disabled) return;
+    button.disabled = true;
+    const label = button.textContent;
+    button.textContent = 'Membuat ruang...';
+    status('Membuat ruang...');
     try {
         if (!token) {
             const room = await window.ArvellaDuo.createDuoRoom(name, '');
+            if (!room?.token || !room?.host_key) throw new Error('Server tidak mengembalikan ruang.');
             token = room.token;
             role = 'host';
             sessionStorage.setItem('arvella_duo_host_key_' + room.token, room.host_key);
@@ -633,8 +640,12 @@ $('#start').onclick = async () => {
         $('#seat-copy').textContent = `Ruang untuk ${name} & satu orang tersayang. Undang temanmu, lalu masuk bersama.`;
         show('invite-panel');
         edition('DUO / RUANG SIAP');
+        status('');
     } catch (error) {
-        status(error.message);
+        status(error.message || 'Gagal membuat ruang. Coba lagi.');
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
     }
 };
 
