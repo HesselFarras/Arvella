@@ -104,6 +104,8 @@ class ApiFlowTest extends TestCase
         $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'host', 'host_key' => $room['host_key'], 'signal' => ['type' => 'shoot-start', 'startAt' => 1_700_000_000_000, 'rounds' => 4]])
             ->assertOk()
             ->assertJsonStructure(['signal_id']);
+        $this->postJson('/api/duo/'.$room['token'].'/signal', ['role' => 'guest', 'guest_key' => 'guest-key', 'signal' => ['type' => 'shoot-start', 'startAt' => 1_700_000_000_001, 'rounds' => 4]])
+            ->assertForbidden();
         $this->getJson('/api/duo/'.$room['token'].'/state')->assertOk()->assertJsonPath('host_signals.0.type', 'shoot-start');
     }
 

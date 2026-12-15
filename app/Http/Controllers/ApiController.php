@@ -113,7 +113,9 @@ class ApiController extends Controller
         }
 
         if ($signalType === 'shoot-start') {
+            abort_unless($data['role'] === 'host', 403, 'Hanya host yang dapat memulai sesi foto.');
             abort_unless(is_numeric($data['signal']['startAt'] ?? null), 422, 'Waktu mulai sesi tidak valid.');
+            abort_unless(($data['signal']['rounds'] ?? null) === 4, 422, 'Jumlah ronde tidak valid.');
         }
 
         $origin = $request->header('Origin');

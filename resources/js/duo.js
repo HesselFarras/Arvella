@@ -348,6 +348,8 @@ export async function pollDuo(token, role = state.role) {
           }
         } else if (signal.type === 'shoot-start') {
           dispatchShoot(signal);
+        } else if (signal.type === 'photo') {
+          window.dispatchEvent(new CustomEvent('duo-photo', { detail: signal }));
         }
 
         if (state.peer.remoteDescription && state.pendingCandidates.length) {
@@ -369,6 +371,9 @@ export async function pollDuo(token, role = state.role) {
 }
 
 export async function triggerDuoShoot(options = {}) {
+  if (state.role !== 'host') {
+    throw new Error('Hanya host yang dapat memulai sesi foto.');
+  }
   const startInMs = Number.isFinite(options.startInMs) ? options.startInMs : 800;
   const rounds = Number.isInteger(options.rounds) ? options.rounds : 4;
   const payload = {

@@ -356,23 +356,21 @@ const photoCount = () => {
     const theirs = filled(remotePhotos);
     const line = $('#photo-progress');
     if (line) {
-        line.textContent = mine || theirs
-            ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4${mine === 4 && theirs < 4 ? ' · Menunggu foto teman.' : ''}`
-            : '';
+        line.textContent = role === 'guest' && mine === 0 && theirs === 0
+            ? 'Menunggu host memulai hitung mundur...'
+            : mine || theirs
+                ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4${(mine === 4 && theirs < 4) || (theirs === 4 && mine < 4) ? ' · Menunggu foto teman.' : ''}`
+                : role === 'guest' ? 'Menunggu host memulai hitung mundur...' : '';
     }
     return { mine, theirs };
 };
 
 const renderFinal = () => {
     const { mine, theirs } = photoCount();
-    if (mine < 4 || theirs < 4) return;
-    if (!$('#final-strip').width) {
-        $('#final-strip').width = 460;
-        $('#final-strip').height = 460;
-        $('#final-strip').style.maxWidth = '100%';
-        $('#final-strip').style.height = 'auto';
-    }
-    renderStrip($('#final-strip')).then(() => {
+    if (mine !== 4 || theirs !== 4) return;
+    const canvas = $('#final-strip');
+    if (!canvas) return;
+    renderStrip(canvas).then(() => {
         show('result-panel');
         edition('04 / FRESHLY PRINTED');
         if (!window.__duoStripRecorded) {
@@ -505,7 +503,7 @@ const runPollCycle = async () => {
                 const label = partnerName || (role === 'host' ? 'Tamu' : 'Host');
                 $('#name-remote').textContent = $('#name-remote-count').textContent = label;
                 $('#pair-status').innerHTML = `<i class="on"></i> 2/2 TERSAMBUNG · ${myName().toUpperCase()} & ${label.toUpperCase()}`;
-                $('#capture').disabled = false;
+                $('#capture').disabled = role !== 'host';
             }
         }
     } catch (error) {
@@ -559,7 +557,7 @@ const connect = async () => {
                 $('#remote').srcObject = remote;
                 $('#remote-count').srcObject = remote;
                 $('#remote').play().catch(() => {});
-                $('#capture').disabled = false;
+                $('#capture').disabled = role !== 'host';
             },
             (local) => {
                 $('#local').srcObject = local;
@@ -580,7 +578,8 @@ const connect = async () => {
         show('live-panel');
         edition('DUO / LIVE');
         $('#capture').classList.remove('hidden');
-        status(role === 'host' ? 'Menunggu perangkat kedua.' : 'Menghubungkan ke host...');
+        $('#capture').disabled = role !== 'host';
+        status(role === 'host' ? 'Menunggu perangkat kedua.' : 'Menunggu host memulai hitung mundur...');
 
         schedulePoll(150);
     } catch (error) {
@@ -611,13 +610,15 @@ window.addEventListener('duo-shoot', (event) => {
 
 window.addEventListener('duo-photo', (event) => {
     try {
-        const photo = JSON.parse(event.detail);
-        if (photo.type !== 'photo' || !Number.isInteger(photo.round) || photo.round < 0 || photo.round > 3) return;
-        if (typeof photo.data !== 'string' || !photo.data.startsWith('data:image/') || remotePhotos[photo.round]) return;
+        const photo = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
+        if (!photo || photo.type !== 'photo' || !Number.isInteger(photo.round) || photo.round < 0 || photo.round > 3) return;
+        if (typeof photo.data !== 'string' || !photo.data.startsWith('data:image/')) return;
         remotePhotos[photo.round] = photo.data;
         photoCount();
         renderFinal();
-    } catch {}
+    } catch (error) {
+        console.warn('[DUO] Foto partner tidak valid:', error.message);
+    }
 });
 
 window.addEventListener('duo-connection-error', (event) => {
@@ -630,8 +631,8 @@ window.addEventListener('duo-connection-error', (event) => {
 window.addEventListener('duo-connection-ready', () => {
     isConnected = true;
     $('#retry').classList.add('hidden');
-    $('#capture').disabled = false;
-    status('Koneksi kamera siap.');
+    $('#capture').disabled = role !== 'host';
+    status(role === 'host' ? 'Koneksi kamera siap.' : 'Menunggu host memulai hitung mundur...');
 });
 
 $('#start').onclick = async () => {
@@ -684,7 +685,13 @@ $('#copy').onclick = $('#copy-live').onclick = async () => {
 };
 
 $('#enter').onclick = () => connect();
-$('#capture').onclick = () => startSyncedShoot(800);
+$('#capture').onclick = () => {
+    if (role !== 'host') {
+        status('Menunggu host memulai hitung mundur...');
+        return;
+    }
+    startSyncedShoot(800).catch((error) => status(error.message || 'Gagal memulai sesi foto.'));
+};
 $('#cancel-count').onclick = () => {
     shootToken += 1;
     counting = false;
