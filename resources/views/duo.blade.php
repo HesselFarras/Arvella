@@ -230,6 +230,7 @@ let isConnected = false;
 let round = 0;
 let counting = false;
 let shootToken = 0;
+let lastShootAt = 0;
 
 const localPhotos = [];
 const remotePhotos = {};
@@ -348,11 +349,17 @@ const renderStrip = (canvas) => {
     });
 };
 
+const filled = (bag) => [0, 1, 2, 3].filter((index) => Boolean(bag[index])).length;
+
 const photoCount = () => {
-    const mine = localPhotos.filter(Boolean).length;
-    const theirs = Object.keys(remotePhotos).length;
+    const mine = filled(localPhotos);
+    const theirs = filled(remotePhotos);
     const line = $('#photo-progress');
-    if (line) line.textContent = mine || theirs ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4` : '';
+    if (line) {
+        line.textContent = mine || theirs
+            ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4${mine === 4 && theirs < 4 ? ' · Menunggu foto teman.' : ''}`
+            : '';
+    }
     return { mine, theirs };
 };
 
@@ -563,9 +570,17 @@ const connect = async () => {
 };
 
 window.addEventListener('duo-shoot', (event) => {
-    if (counting) return;
+    const startAt = Number(event.detail?.startAt);
+    if (!Number.isFinite(startAt) || startAt === lastShootAt) return;
+    lastShootAt = startAt;
     shootToken += 1;
-    const startAt = event.detail?.startAt;
+    counting = false;
+    round = 0;
+    localPhotos.length = 0;
+    Object.keys(remotePhotos).forEach((key) => delete remotePhotos[key]);
+    window.__duoStripRecorded = false;
+    markPose();
+    photoCount();
     runRound(shootToken, startAt);
 });
 

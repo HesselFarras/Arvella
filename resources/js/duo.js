@@ -8,6 +8,7 @@ const state = {
   stream: null,
   channel: null,
   processedSignals: new Set(),
+  seenShoots: new Set(),
   pendingCandidates: [],
   answerSent: false,
   isPolling: false,
@@ -48,11 +49,20 @@ function normalizeSdp(description) {
   };
 }
 
+function dispatchShoot(payload) {
+  const startAt = Number(payload?.startAt);
+  if (payload?.type !== 'shoot-start' || !Number.isFinite(startAt)) return;
+  const key = String(startAt);
+  if (state.seenShoots.has(key)) return;
+  state.seenShoots.add(key);
+  window.dispatchEvent(new CustomEvent('duo-shoot', { detail: { ...payload, startAt } }));
+}
+
 function handleChannelMessage(rawData) {
   try {
     const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
     if (parsed && parsed.type === 'shoot-start') {
-      window.dispatchEvent(new CustomEvent('duo-shoot', { detail: parsed }));
+      dispatchShoot(parsed);
       return;
     }
   } catch {
@@ -316,6 +326,8 @@ export async function pollDuo(token, role = state.role) {
           } else {
             state.pendingCandidates.push(iceCandidate);
           }
+        } else if (signal.type === 'shoot-start') {
+          dispatchShoot(signal);
         }
 
         if (state.peer.remoteDescription && state.pendingCandidates.length) {
@@ -346,11 +358,27 @@ export async function triggerDuoShoot(options = {}) {
     by: state.role || 'host',
   };
 
-  window.dispatchEvent(new CustomEvent('duo-shoot', { detail: payload }));
+  dispatchShoot(payload);
 
   if (state.channel && state.channel.readyState === 'open') {
     state.channel.send(JSON.stringify(payload));
+    return;
   }
+
+  if (!state.token || !['host', 'guest'].includes(state.role)) {
+    throw new Error('Room Duo belum siap.');
+  }
+
+  await api(`/api/duo/${state.token}/signal`, {
+    method: 'POST',
+    body: JSON.stringify({
+      role: state.role,
+      name: state.name,
+      signal: payload,
+      host_key: state.hostKey,
+      guest_key: state.guestKey,
+    }),
+  });
 }
 
 export function disconnectDuo() {

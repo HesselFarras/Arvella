@@ -92,7 +92,7 @@ class ApiController extends Controller
 
         $signalType = $data['signal']['type'] ?? null;
         abort_unless(
-            is_string($signalType) && in_array($signalType, ['offer', 'answer', 'candidate'], true),
+            is_string($signalType) && in_array($signalType, ['offer', 'answer', 'candidate', 'shoot-start'], true),
             422,
             'Tipe signal tidak valid.'
         );
@@ -110,6 +110,10 @@ class ApiController extends Controller
 
         if ($signalType === 'candidate') {
             abort_unless(isset($data['signal']['candidate']), 422, 'Candidate signal tidak valid.');
+        }
+
+        if ($signalType === 'shoot-start') {
+            abort_unless(is_numeric($data['signal']['startAt'] ?? null), 422, 'Waktu mulai sesi tidak valid.');
         }
 
         $origin = $request->header('Origin');
