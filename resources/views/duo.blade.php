@@ -356,11 +356,9 @@ const photoCount = () => {
     const theirs = filled(remotePhotos);
     const line = $('#photo-progress');
     if (line) {
-        line.textContent = role === 'guest' && mine === 0 && theirs === 0
-            ? 'Menunggu host memulai hitung mundur...'
-            : mine || theirs
-                ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4${(mine === 4 && theirs < 4) || (theirs === 4 && mine < 4) ? ' · Menunggu foto teman.' : ''}`
-                : role === 'guest' ? 'Menunggu host memulai hitung mundur...' : '';
+        line.textContent = mine || theirs
+            ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4${(mine === 4 && theirs < 4) || (theirs === 4 && mine < 4) ? ' · Menunggu foto terakhir dari teman.' : ''}`
+            : role === 'guest' ? 'Menunggu host memulai hitung mundur...' : '';
     }
     return { mine, theirs };
 };
@@ -472,7 +470,7 @@ const runRound = async (activeToken, targetStartAt) => {
     await new Promise((resolve) => setTimeout(resolve, 900));
 
     if (round < 4 && activeToken === shootToken) {
-        runRound(activeToken, Date.now() + 500);
+        runRound(activeToken, baseStart + 3500);
     }
 };
 

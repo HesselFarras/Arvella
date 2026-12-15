@@ -12,6 +12,7 @@ const state = {
   pendingCandidates: [],
   answerSent: false,
   isPolling: false,
+  candidateQueue: Promise.resolve(),
 };
 
 const api = (url, options = {}) => {
@@ -222,11 +223,14 @@ export async function connectDuo(token, role, name, onRemote, onLocal) {
     });
   };
 
+  state.candidateQueue = Promise.resolve();
   peer.onicecandidate = (event) => {
     if (event.candidate) {
-      send({ type: 'candidate', candidate: event.candidate }).catch((err) => {
-        console.warn('[DUO] gagal kirim ICE candidate:', err.message);
-      });
+      state.candidateQueue = state.candidateQueue
+        .then(() => send({ type: 'candidate', candidate: event.candidate }))
+        .catch((err) => {
+          console.warn('[DUO] gagal kirim ICE candidate:', err.message);
+        });
     }
   };
 
