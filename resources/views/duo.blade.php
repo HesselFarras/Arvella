@@ -503,7 +503,7 @@ const runPollCycle = async () => {
             }
         }
     } catch (error) {
-        status(error.message);
+        console.warn('[DUO] poll cycle:', error.message);
     } finally {
         polling = false;
         schedulePoll(isConnected ? 1500 : 350);
@@ -571,8 +571,8 @@ const connect = async () => {
 
 window.addEventListener('duo-shoot', (event) => {
     const startAt = Number(event.detail?.startAt);
-    if (!Number.isFinite(startAt) || startAt === lastShootAt) return;
-    lastShootAt = startAt;
+    if (!Number.isFinite(startAt) || Math.round(startAt) === lastShootAt) return;
+    lastShootAt = Math.round(startAt);
     shootToken += 1;
     counting = false;
     round = 0;

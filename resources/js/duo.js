@@ -52,7 +52,7 @@ function normalizeSdp(description) {
 function dispatchShoot(payload) {
   const startAt = Number(payload?.startAt);
   if (payload?.type !== 'shoot-start' || !Number.isFinite(startAt)) return;
-  const key = String(startAt);
+  const key = String(Math.round(startAt));
   if (state.seenShoots.has(key)) return;
   state.seenShoots.add(key);
   window.dispatchEvent(new CustomEvent('duo-shoot', { detail: { ...payload, startAt } }));
@@ -260,7 +260,11 @@ export async function pollDuo(token, role = state.role) {
 
   state.isPolling = true;
   try {
-    const room = await api(`/api/duo/${token}/state`);
+    const room = await api(`/api/duo/${token}/state`).catch((error) => {
+      console.warn('[DUO] poll gagal, coba lagi:', error.message);
+      return null;
+    });
+    if (!room) return null;
     const signals =
       currentRole === 'host' ? room.guest_signals || [] : room.host_signals || [];
 
@@ -361,8 +365,11 @@ export async function triggerDuoShoot(options = {}) {
   dispatchShoot(payload);
 
   if (state.channel && state.channel.readyState === 'open') {
-    state.channel.send(JSON.stringify(payload));
-    return;
+    try {
+      state.channel.send(JSON.stringify(payload));
+    } catch (error) {
+      console.warn('[DUO] data channel shoot-start gagal:', error.message);
+    }
   }
 
   if (!state.token || !['host', 'guest'].includes(state.role)) {
