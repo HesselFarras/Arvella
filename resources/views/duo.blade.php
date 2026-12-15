@@ -97,6 +97,7 @@
         </div>
 
         <button id="capture" class="primary" disabled type="button">Siap? Mulai foto bareng →</button>
+        <p id="photo-progress" class="note"></p>
 
         <div class="links">
             <button id="copy-live" type="button">Salin undangan</button>
@@ -347,8 +348,17 @@ const renderStrip = (canvas) => {
     });
 };
 
+const photoCount = () => {
+    const mine = localPhotos.filter(Boolean).length;
+    const theirs = Object.keys(remotePhotos).length;
+    const line = $('#photo-progress');
+    if (line) line.textContent = mine || theirs ? `Foto kamu: ${mine}/4 · Foto teman: ${theirs}/4` : '';
+    return { mine, theirs };
+};
+
 const renderFinal = () => {
-    if (localPhotos.filter(Boolean).length < 4 || Object.keys(remotePhotos).length < 4) return;
+    const { mine, theirs } = photoCount();
+    if (mine < 4 || theirs < 4) return;
     renderStrip($('#final-strip')).then(() => {
         show('result-panel');
         edition('04 / FRESHLY PRINTED');
@@ -402,6 +412,7 @@ const shoot = async (activeToken) => {
     localPhotos[round] = data;
     round += 1;
     markPose();
+    photoCount();
     renderFinal();
 };
 
@@ -564,6 +575,7 @@ window.addEventListener('duo-photo', (event) => {
         if (photo.type !== 'photo' || !Number.isInteger(photo.round) || photo.round < 0 || photo.round > 3) return;
         if (typeof photo.data !== 'string' || !photo.data.startsWith('data:image/') || remotePhotos[photo.round]) return;
         remotePhotos[photo.round] = photo.data;
+        photoCount();
         renderFinal();
     } catch {}
 });
