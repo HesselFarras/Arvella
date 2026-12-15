@@ -94,6 +94,7 @@ export async function createDuoRoom(name = 'Guest', roomCode = '') {
 }
 
 export function joinDuoRoom(token, name = 'Guest') {
+  if (!token) throw new Error('Tautan ruang tidak valid.');
   state.token = token;
   state.role = 'guest';
   state.name = name || 'Guest';
@@ -114,6 +115,9 @@ function attachDataChannelListeners(channel) {
 }
 
 export async function connectDuo(token, role, name, onRemote, onLocal) {
+  if (!token || !['host', 'guest'].includes(role)) {
+    throw new Error('Ruang atau peran Duo belum siap.');
+  }
   if (state.peer) state.peer.close();
   state.stream?.getTracks().forEach((track) => track.stop());
 

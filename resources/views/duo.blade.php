@@ -511,21 +511,33 @@ const runPollCycle = async () => {
 };
 
 const connect = async () => {
+    const button = $('#enter');
+    show('invite-panel');
     if (!$('#consent').checked) {
         status('Setujui penggunaan kamera terlebih dahulu.');
-        show('invite-panel');
         return;
     }
     if (!window.ArvellaDuo) {
-        status('Script Duo belum dimuat. Coba refresh halaman.');
+        status('Script Duo belum dimuat. Refresh halaman, lalu coba lagi.');
         return;
     }
     if (!window.ArvellaDuo.duoSupport()) {
         status('Browser tidak mendukung kamera atau WebRTC.');
         return;
     }
+    if (!token) {
+        status('Ruang belum siap. Buat ruang dulu, atau buka tautan undangan.');
+        return;
+    }
+    if (button?.disabled) return;
 
     const name = myName();
+    const label = button?.textContent;
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Menyambungkan kamera...';
+    }
+    status('Menyambungkan kamera...');
     isConnected = false;
 
     try {
@@ -550,6 +562,8 @@ const connect = async () => {
             }
         );
 
+        if (!stream) throw new Error('Kamera tidak tersedia.');
+
         if (role === 'host') {
             const hk = window.ArvellaDuo.getHostKey() || sessionStorage.getItem('arvella_duo_host_key_' + token) || '';
             sessionStorage.setItem('arvella_duo_host_key_' + token, hk);
@@ -564,8 +578,13 @@ const connect = async () => {
 
         schedulePoll(150);
     } catch (error) {
-        status(error.message);
+        status(error?.message || 'Gagal masuk ruang. Coba lagi.');
         show('invite-panel');
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = label;
+        }
     }
 };
 
