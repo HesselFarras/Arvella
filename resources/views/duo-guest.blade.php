@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
@@ -62,7 +62,20 @@ let connected = false;
 const localPhotos = [];
 const remotePhotos = {};
 let downloadReady = false;
+let lastCapturedFrameTime = -1;
 const status = (message) => { $('#status').textContent = message; $('#count-status').textContent = message; };
+const waitForFreshFrame = async (video) => {
+    const previousTime = video.currentTime;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+        await Promise.race([
+            new Promise((resolve) => video.requestVideoFrameCallback(resolve)),
+            new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+    } else {
+        const deadline = Date.now() + 1500;
+        while (video.currentTime === previousTime && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+};
 const schedulePoll = () => {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(runPoll, connected ? 1200 : 450);
@@ -129,20 +142,29 @@ const renderFinal = async () => {
         downloadReady = true;
         fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ metric_type: 'strip_completed', mode: 'invite' }) }).catch(() => {});
     }
+    if ([0, 1, 2, 3].every((index) => localPhotos[index] && remotePhotos[index])) {
+        clearTimeout(pollTimer);
+        window.ArvellaDuo.disconnectDuo();
+        $('#count-status').textContent = 'Empat foto selesai. Hasil tersimpan di perangkat ini.';
+    }
 };
 const shoot = async (activeToken) => {
     const video = $('#local');
-    if (!video.videoWidth) throw new Error('Kamera belum siap.');
+    if (!video.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) throw new Error('Frame kamera belum siap.');
+    if (video.currentTime === lastCapturedFrameTime) await waitForFreshFrame(video);
+    if (video.currentTime === lastCapturedFrameTime) throw new Error('Kamera belum menghasilkan frame baru untuk ronde ini.');
     const scale = Math.min(1, 720 / video.videoWidth);
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
     const data = canvas.toDataURL('image/jpeg', .72);
-    await window.ArvellaDuo.sendDuoPhoto(data, round);
+    const capturedRound = round;
+    await window.ArvellaDuo.sendDuoPhoto(data, capturedRound);
     if (activeToken !== shootToken) return;
-    localPhotos[round] = data;
+    localPhotos[capturedRound] = data;
     round += 1;
+    lastCapturedFrameTime = video.currentTime;
     $('#poses').querySelectorAll('span').forEach((item, index) => item.classList.toggle('done', index < round));
     photoCount();
     await renderFinal();
@@ -180,6 +202,7 @@ window.addEventListener('duo-shoot', (event) => {
     round = 0;
     counting = false;
     localPhotos.length = 0;
+    lastCapturedFrameTime = -1;
     [0, 1, 2, 3].forEach((index) => delete remotePhotos[index]);
     $('#final-strip').classList.add('hidden');
     $('#download').classList.add('hidden');
@@ -230,14 +253,27 @@ $('#start').onclick = async () => {
     } catch (error) { status(error.message || 'Gagal masuk ruang.'); }
 };
 $('#retry').onclick = () => location.reload();
-$('#leave').onclick = () => { clearTimeout(pollTimer); window.ArvellaDuo.disconnectDuo(); location.href = '/'; };
+const closeLocalSession = () => { clearTimeout(pollTimer); window.ArvellaDuo.disconnectDuo(); };
+$('#leave').onclick = async () => {
+    closeLocalSession();
+    try {
+        const response = await fetch(`/api/duo/${token}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ role: 'guest', guest_key: sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || '' }),
+        });
+        if (!response.ok) throw new Error('Koneksi lokal diputus, tetapi server gagal menutup room.');
+    } catch (error) { status(error.message || 'Koneksi lokal diputus, tetapi request keluar gagal.'); }
+    finally { location.href = '/'; }
+};
 $('#report').onclick = async () => {
     const reason = prompt('Alasan laporan (harassment, nudity, spam, underage, other):');
     if (!['harassment', 'nudity', 'spam', 'underage', 'other'].includes(reason)) return;
     try {
         const response = await fetch(`/api/duo/${token}/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ reason }) });
-        status(response.ok ? 'Laporan dicatat untuk ditindaklanjuti.' : 'Laporan gagal dikirim.');
-    } catch { status('Laporan gagal dikirim. Periksa koneksi.'); }
+        if (!response.ok) throw new Error('Laporan gagal dikirim.');
+        status('Laporan dicatat untuk ditindaklanjuti.');
+    } catch (error) { status(error.message || 'Laporan gagal dikirim. Periksa koneksi.'); }
 };
 </script>
 </body>

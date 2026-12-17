@@ -13,7 +13,26 @@ const state = {
   answerSent: false,
   isPolling: false,
   candidateQueue: Promise.resolve(),
+  photoChunks: new Map(),
 };
+
+const MAX_PHOTO_CHUNK_LENGTH = 12000;
+
+function dispatchPhotoChunk(chunk) {
+  if (!chunk || typeof chunk.id !== 'string' || !Number.isInteger(chunk.index) || !Number.isInteger(chunk.total) || chunk.index < 0 || chunk.index >= chunk.total || chunk.total < 1 || chunk.total > 256 || typeof chunk.data !== 'string') return;
+  let transfer = state.photoChunks.get(chunk.id);
+  if (!transfer) {
+    if (state.photoChunks.size >= 8) state.photoChunks.delete(state.photoChunks.keys().next().value);
+    transfer = { total: chunk.total, chunks: new Array(chunk.total), received: 0 };
+    state.photoChunks.set(chunk.id, transfer);
+  }
+  if (transfer.total !== chunk.total || transfer.chunks[chunk.index] !== undefined) return;
+  transfer.chunks[chunk.index] = chunk.data;
+  transfer.received += 1;
+  if (transfer.received !== transfer.total) return;
+  state.photoChunks.delete(chunk.id);
+  window.dispatchEvent(new CustomEvent('duo-photo', { detail: transfer.chunks.join('') }));
+}
 
 const api = (url, options = {}) => {
   const controller = new AbortController();
@@ -78,6 +97,10 @@ function handleChannelMessage(rawData) {
       dispatchShoot(parsed);
       return;
     }
+    if (parsed && parsed.type === 'photo-chunk') {
+      dispatchPhotoChunk(parsed);
+      return;
+    }
   } catch {
     // Bukan JSON kontrol, teruskan sebagai event foto
   }
@@ -128,6 +151,7 @@ export async function connectDuo(token, role, name, onRemote, onLocal) {
 
   state.processedSignals.clear();
   state.pendingCandidates = [];
+  state.photoChunks.clear();
   state.answerSent = false;
   state.isPolling = false;
   state.token = token;
@@ -354,6 +378,8 @@ export async function pollDuo(token, role = state.role) {
           dispatchShoot(signal);
         } else if (signal.type === 'photo') {
           window.dispatchEvent(new CustomEvent('duo-photo', { detail: signal }));
+        } else if (signal.type === 'photo-chunk') {
+          dispatchPhotoChunk(signal);
         }
 
         if (state.peer.remoteDescription && state.pendingCandidates.length) {
@@ -420,6 +446,7 @@ export function disconnectDuo() {
   state.stream = null;
   state.channel = null;
   state.pendingCandidates = [];
+  state.photoChunks.clear();
   state.answerSent = false;
   state.isPolling = false;
 }
@@ -450,11 +477,31 @@ export async function sendDuoPhoto(dataUrl, round = 0) {
   }
 
   console.log('[DUO] sending photo - round:', round);
-  const payload = JSON.stringify({ type: 'photo', round, data: dataUrl });
-  if (payload.length > 1000000) {
+  const photo = JSON.stringify({ type: 'photo', round, data: dataUrl });
+  if (photo.length > 2000000) {
     throw new Error('Foto Duo terlalu besar.');
   }
-  state.channel.send(payload);
+  if (photo.length <= MAX_PHOTO_CHUNK_LENGTH) {
+    state.channel.send(photo);
+    return;
+  }
+
+  const id = `${Date.now()}-${round}-${Math.random().toString(36).slice(2)}`;
+  const total = Math.ceil(photo.length / MAX_PHOTO_CHUNK_LENGTH);
+  for (let index = 0; index < total; index += 1) {
+    const payload = JSON.stringify({
+      type: 'photo-chunk',
+      id,
+      index,
+      total,
+      data: photo.slice(index * MAX_PHOTO_CHUNK_LENGTH, (index + 1) * MAX_PHOTO_CHUNK_LENGTH),
+    });
+    while (state.channel.readyState === 'open' && state.channel.bufferedAmount > MAX_PHOTO_CHUNK_LENGTH * 4) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (state.channel.readyState !== 'open') throw new Error('Koneksi duo terputus saat mengirim foto.');
+    state.channel.send(payload);
+  }
 }
 
 window.ArvellaDuo = {

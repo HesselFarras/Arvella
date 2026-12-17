@@ -14,12 +14,22 @@ class ApiFlowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_session_requires_accepted_age_and_privacy_consent(): void
+    {
+        $this->getJson('/api/events/demo');
+
+        $this->postJson('/api/events/demo/sessions', [])->assertUnprocessable()->assertJsonValidationErrors(['consent_age', 'consent_privacy']);
+        $this->postJson('/api/events/demo/sessions', ['consent_age' => false, 'consent_privacy' => true])->assertUnprocessable()->assertJsonValidationErrors(['consent_age']);
+        $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => false])->assertUnprocessable()->assertJsonValidationErrors(['consent_privacy']);
+        $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true])->assertOk();
+    }
+
     public function test_guest_can_join_event_choose_interests_and_view_metrics(): void
     {
         $event = $this->getJson('/api/events/demo')->assertOk()->json();
         $this->assertSame('Founders Gathering', $event['event']['name']);
 
-        $sessionResponse = $this->postJson('/api/events/demo/sessions', [
+        $sessionResponse = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true,
             'consent_public_display' => false,
             'consent_retention' => false,
         ])->assertOk();
@@ -129,7 +139,7 @@ class ApiFlowTest extends TestCase
     public function test_interest_selection_rejects_more_than_three_tags(): void
     {
         $event = $this->getJson('/api/events/demo')->json();
-        $session = $this->postJson('/api/events/demo/sessions', [
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true,
             'consent_public_display' => false,
             'consent_retention' => false,
         ])->json('session_id');
@@ -138,64 +148,50 @@ class ApiFlowTest extends TestCase
         $this->postJson("/api/sessions/{$session}/interests", ['tag_ids' => $ids])->assertUnprocessable();
     }
 
-    public function test_print_requires_a_photo(): void
+    public function test_print_is_disabled_even_when_session_has_no_photo(): void
     {
         $this->getJson('/api/events/demo');
-        $sessionResponse = $this->postJson('/api/events/demo/sessions', [
-            'consent_public_display' => false,
-            'consent_retention' => false,
-        ]);
-        $session = $sessionResponse->json('session_id');
-        $token = $sessionResponse->json('session_token');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
 
-        $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/print")
-            ->assertUnprocessable()
-            ->assertJsonPath('message', 'Ambil foto terlebih dahulu.');
+        $this->withHeader('X-Session-Token', $session->json('session_token'))
+            ->postJson('/api/sessions/'.$session->json('session_id').'/print')
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Cetak dan antrean printer sementara dinonaktifkan.');
     }
 
     public function test_photo_upload_rejects_invalid_session_token(): void
     {
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false])->json('session_id');
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false])->json('session_id');
         $file = UploadedFile::fake()->image('moment.jpg');
         $this->withHeader('X-Session-Token', 'invalid')->postJson("/api/sessions/{$session}/photo", ['photo' => $file])->assertForbidden();
     }
 
-    public function test_photo_upload_is_limited_to_five_attempts(): void
+    public function test_photo_upload_is_rejected_without_persisting_media(): void
     {
+        Storage::fake('local');
         $this->getJson('/api/events/demo');
-        $sessionResponse = $this->postJson('/api/events/demo/sessions', [
-            'consent_public_display' => false,
-            'consent_retention' => false,
-        ]);
-        $session = $sessionResponse->json('session_id');
-        $token = $sessionResponse->json('session_token');
-        $file = UploadedFile::fake()->image('moment.jpg', 100, 100);
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
+        $id = $session->json('session_id');
 
-        foreach (range(1, 5) as $attempt) {
-            $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/photo", ['photo' => $file])->assertOk();
-        }
+        $this->withHeader('X-Session-Token', $session->json('session_token'))
+            ->postJson('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('moment.jpg')])
+            ->assertStatus(410)
+            ->assertJsonPath('message', 'Upload foto dinonaktifkan. Foto diproses lokal di perangkat.');
 
-        $this->withHeader('X-Session-Token', $token)->postJson("/api/sessions/{$session}/photo", ['photo' => $file])
-            ->assertTooManyRequests();
+        $this->assertNull(DB::table('guest_sessions')->where('id', $id)->value('photo_url'));
+        $this->assertSame(0, DB::table('guest_sessions')->where('id', $id)->value('photo_attempts'));
+        Storage::disk('local')->assertDirectoryEmpty('photos');
     }
 
-    public function test_signed_photo_url_serves_the_stored_file(): void
+    public function test_photo_url_is_disabled(): void
     {
         $this->getJson('/api/events/demo');
-        $sessionResponse = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
-        $session = $sessionResponse->json('session_id');
-        $token = $sessionResponse->json('session_token');
-        $file = UploadedFile::fake()->image('moment.jpg', 80, 80);
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
 
-        $url = $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$session.'/photo', ['photo' => $file])->assertOk()->json('photo_url');
-        $stored = DB::table('guest_sessions')->where('id', $session)->value('photo_url');
-        $this->assertTrue(Storage::disk('local')->exists($stored));
-        $this->assertStringStartsWith('photos/', $stored);
-
-        $this->get($url)->assertOk();
-        $this->withHeader('X-Session-Token', $token)->deleteJson('/api/sessions/'.$session)->assertOk();
-        $this->assertFalse(Storage::disk('local')->exists($stored));
+        $this->getJson('/api/sessions/'.$session->json('session_id').'/photo')
+            ->assertStatus(410)
+            ->assertJsonPath('message', 'Penyimpanan dan penyajian foto dinonaktifkan.');
     }
 
     public function test_print_queue_hides_other_organizer_events(): void
@@ -210,26 +206,17 @@ class ApiFlowTest extends TestCase
         $this->getJson('/api/events/mine-event/print-queue')->assertForbidden();
     }
 
-    public function test_print_key_cannot_be_reused_by_another_session(): void
+    public function test_guest_print_queue_is_disabled(): void
     {
         $this->getJson('/api/events/demo');
-        $open = fn () => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
-        $first = $open();
-        $second = $open();
-        foreach ([$first, $second] as $session) {
-            $this->withHeader('X-Session-Token', $session->json('session_token'))
-                ->post('/api/sessions/'.$session->json('session_id').'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])
-                ->assertOk();
-        }
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
 
-        $this->withHeader('X-Session-Token', $first->json('session_token'))
-            ->withHeader('Idempotency-Key', 'print-key-1')
-            ->postJson('/api/sessions/'.$first->json('session_id').'/print')
-            ->assertOk();
-        $this->withHeader('X-Session-Token', $second->json('session_token'))
-            ->withHeader('Idempotency-Key', 'print-key-1')
-            ->postJson('/api/sessions/'.$second->json('session_id').'/print')
-            ->assertStatus(409);
+        $this->withHeader('X-Session-Token', $session->json('session_token'))
+            ->postJson('/api/sessions/'.$session->json('session_id').'/print')
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Cetak dan antrean printer sementara dinonaktifkan.');
+
+        $this->assertSame(0, DB::table('print_jobs')->where('guest_id', $session->json('session_id'))->count());
     }
 
     public function test_report_requires_a_live_duo_room(): void
@@ -241,8 +228,8 @@ class ApiFlowTest extends TestCase
     {
         $this->getJson('/api/events/demo');
         DB::table('events')->where('event_code', 'demo')->update(['retention_days' => 3, 'ends_at' => now()->addHour()]);
-        $kept = $this->postJson('/api/events/demo/sessions', ['consent_retention' => true])->json('session_id');
-        $dropped = $this->postJson('/api/events/demo/sessions', ['consent_retention' => false])->json('session_id');
+        $kept = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_retention' => true])->json('session_id');
+        $dropped = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_retention' => false])->json('session_id');
 
         $this->assertTrue(now()->addDays(2)->lessThan(DB::table('guest_sessions')->where('id', $kept)->value('expires_at')));
         $this->assertTrue(now()->addDays(2)->greaterThan(DB::table('guest_sessions')->where('id', $dropped)->value('expires_at')));
@@ -251,22 +238,23 @@ class ApiFlowTest extends TestCase
     public function test_expired_session_cannot_print_or_match(): void
     {
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
         $id = $session->json('session_id');
         $token = $session->json('session_token');
-        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
         DB::table('guest_sessions')->where('id', $id)->update(['expires_at' => now()->subMinute()]);
 
         $tag = DB::table('interest_tags')->value('id');
         $this->withHeader('X-Session-Token', $token)->postJson('/api/sessions/'.$id.'/interests', ['tag_ids' => [$tag]])->assertStatus(410);
-        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'expired-print-1')->postJson('/api/sessions/'.$id.'/print')->assertStatus(410);
+        $this->withHeader('X-Session-Token', $token)->postJson('/api/sessions/'.$id.'/print')
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Cetak dan antrean printer sementara dinonaktifkan.');
     }
 
     public function test_disabled_live_match_returns_no_matches(): void
     {
         $this->getJson('/api/events/demo');
         DB::table('events')->where('event_code', 'demo')->update(['live_match_enabled' => false]);
-        $open = fn (bool $public) => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => $public, 'consent_retention' => false]);
+        $open = fn (bool $public) => $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => $public, 'consent_retention' => false]);
         $a = $open(true);
         $b = $open(false);
         $tag = DB::table('interest_tags')->value('id');
@@ -278,7 +266,7 @@ class ApiFlowTest extends TestCase
     public function test_session_accepts_event_code_with_different_case(): void
     {
         $this->getJson('/api/events/demo');
-        $this->postJson('/api/events/DeMo/sessions', ['consent_public_display' => false, 'consent_retention' => false])
+        $this->postJson('/api/events/DeMo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false])
             ->assertOk()
             ->assertJsonPath('event.event_code', 'demo');
     }
@@ -291,10 +279,10 @@ class ApiFlowTest extends TestCase
         $this->putJson('/api/events/'.$event, ['name' => 'Booth Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7])->assertOk();
         $booth = $this->postJson('/api/events/'.$event.'/booths', ['name' => 'Gate'])->json('qr_code');
 
-        $session = $this->postJson('/api/events/'.$event.'/sessions', ['consent_public_display' => false, 'consent_retention' => false, 'booth_code' => $booth])->assertOk()->json('session_id');
+        $session = $this->postJson('/api/events/'.$event.'/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false, 'booth_code' => $booth])->assertOk()->json('session_id');
 
         $this->assertSame($booth, DB::table('booths')->where('id', DB::table('guest_sessions')->where('id', $session)->value('booth_id'))->value('qr_code'));
-        $this->postJson('/api/events/'.$event.'/sessions', ['booth_code' => 'not-real'])->assertUnprocessable();
+        $this->postJson('/api/events/'.$event.'/sessions', ['consent_age' => true, 'consent_privacy' => true, 'booth_code' => 'not-real'])->assertUnprocessable();
     }
 
     public function test_failing_a_queued_job_marks_it_failed_without_consuming_attempts(): void
@@ -320,17 +308,15 @@ class ApiFlowTest extends TestCase
         $this->assertDatabaseHas('print_jobs', ['id' => $job, 'status' => 'done']);
     }
 
-    public function test_guest_can_poll_print_status(): void
+    public function test_guest_print_status_does_not_expose_jobs_while_printing_is_disabled(): void
     {
-        $this->seed();
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
-        $id = $session->json('session_id');
-        $token = $session->json('session_token');
-        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
-        $this->withHeader('X-Session-Token', $token)->withHeader('Idempotency-Key', 'status-key-1')->postJson('/api/sessions/'.$id.'/print')->assertOk();
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
 
-        $this->withHeader('X-Session-Token', $token)->getJson('/api/sessions/'.$id.'/print-status')->assertOk()->assertJsonPath('0.status', 'queued');
+        $this->withHeader('X-Session-Token', $session->json('session_token'))
+            ->getJson('/api/sessions/'.$session->json('session_id').'/print-status')
+            ->assertOk()
+            ->assertExactJson([]);
     }
 
     public function test_reports_are_admin_only(): void
@@ -349,7 +335,7 @@ class ApiFlowTest extends TestCase
     public function test_anonymous_metrics_aggregate_daily_without_personal_data(): void
     {
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
         $id = $session->json('session_id');
         $token = $session->json('session_token');
         $headers = ['X-Session-Token' => $token];
@@ -371,7 +357,7 @@ class ApiFlowTest extends TestCase
         $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
         $this->postJson('/api/events', ['name' => 'Metric Event', 'event_code' => 'metric-event'])->assertCreated();
         $this->putJson('/api/events/metric-event', ['name' => 'Metric Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7])->assertOk();
-        $session = $this->postJson('/api/events/metric-event/sessions', ['mode' => 'single']);
+        $session = $this->postJson('/api/events/metric-event/sessions', ['consent_age' => true, 'consent_privacy' => true, 'mode' => 'single']);
         $id = $session->json('session_id');
         $token = $session->json('session_token');
         $this->withHeader('X-Session-Token', $token)->postJson('/api/metrics', ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'metric-event', 'session_id' => $id])->assertCreated();
@@ -390,7 +376,7 @@ class ApiFlowTest extends TestCase
     public function test_match_metric_is_recorded_once_by_server_and_requires_session(): void
     {
         $this->getJson('/api/events/demo');
-        $open = fn () => $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false]);
+        $open = fn () => $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false]);
         $a = $open();
         $b = $open();
         $tag = DB::table('interest_tags')->value('id');
@@ -446,6 +432,31 @@ class ApiFlowTest extends TestCase
             ->assertCreated()->assertJsonPath('created', true);
     }
 
+    public function test_event_bootstrap_exposes_scoped_frame_image_and_rejects_other_event_frame(): void
+    {
+        $this->seed();
+        $this->post('/login', ['email' => 'organizer@example.com', 'password' => 'password']);
+        $alphaCode = $this->postJson('/api/events', ['name' => 'Alpha Frame Event', 'event_code' => 'alpha-frame'])->json('event_code');
+        $betaCode = $this->postJson('/api/events', ['name' => 'Beta Frame Event', 'event_code' => 'beta-frame'])->json('event_code');
+        $image = imagecreatetruecolor(800, 800);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+        imagefill($image, 0, 0, imagecolorallocatealpha($image, 0, 0, 0, 127));
+        ob_start();
+        imagepng($image);
+        $png = ob_get_clean();
+        imagedestroy($image);
+
+        $this->postJson("/api/events/{$alphaCode}/frame", ['frame' => UploadedFile::fake()->createWithContent('frame.png', $png)])
+            ->assertCreated();
+        $bootstrap = $this->getJson("/api/events/{$alphaCode}")->assertOk();
+        $frameId = $bootstrap->json('frames.0.id');
+        $bootstrap->assertJsonPath('frames.0.image_url', url("/api/events/{$alphaCode}/frames/{$frameId}/image"));
+
+        $this->get("/api/events/{$alphaCode}/frames/{$frameId}/image")->assertOk();
+        $this->get("/api/events/{$betaCode}/frames/{$frameId}/image")->assertNotFound();
+    }
+
     public function test_sponsor_logo_is_stored_and_served_for_owner_event(): void
     {
         $this->seed();
@@ -476,14 +487,14 @@ class ApiFlowTest extends TestCase
         $code = $this->postJson('/api/events', ['name' => 'Mode Event', 'event_code' => 'mode-event'])->json('event_code');
         $this->putJson("/api/events/{$code}", ['name' => 'Mode Event', 'status' => 'live', 'print_limit_per_guest' => 1, 'retention_days' => 7, 'enable_radar' => false])->assertOk();
 
-        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'radar_match'])->assertForbidden();
-        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'single'])->assertOk();
+        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'radar_match', 'consent_age' => true, 'consent_privacy' => true])->assertForbidden();
+        $this->postJson("/api/events/{$code}/sessions", ['mode' => 'single', 'consent_age' => true, 'consent_privacy' => true])->assertOk();
     }
 
     public function test_strip_completed_metric_is_deduplicated_per_session(): void
     {
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
         $id = $session->json('session_id');
         $token = $session->json('session_token');
         $payload = ['metric_type' => 'strip_completed', 'mode' => 'single', 'event_code' => 'demo', 'session_id' => $id];
@@ -496,9 +507,9 @@ class ApiFlowTest extends TestCase
     public function test_radar_candidates_returns_active_consenting_guests(): void
     {
         $this->getJson('/api/events/demo');
-        $a = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
-        $b = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
-        $c = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false, 'display_name' => 'Charlie']);
+        $a = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $b = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+        $c = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false, 'display_name' => 'Charlie']);
 
         $res = $this->withHeaders([
             'X-Session-Token' => $a->json('session_token'),
@@ -514,8 +525,8 @@ class ApiFlowTest extends TestCase
     public function test_radar_match_request_and_accept_flow_creates_duo_room_and_records_metric(): void
     {
         $this->getJson('/api/events/demo');
-        $alice = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
-        $bob = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+        $alice = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $bob = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
 
         $aliceHeaders = [
             'X-Session-Token' => $alice->json('session_token'),
@@ -560,8 +571,8 @@ class ApiFlowTest extends TestCase
     public function test_radar_match_request_declined_enforces_cooldown(): void
     {
         $this->getJson('/api/events/demo');
-        $alice = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
-        $bob = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
+        $alice = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Alice']);
+        $bob = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => true, 'consent_retention' => false, 'display_name' => 'Bob']);
 
         $aliceHeaders = [
             'X-Session-Token' => $alice->json('session_token'),
@@ -593,15 +604,19 @@ class ApiFlowTest extends TestCase
     private function openPrintJob(): string
     {
         $this->getJson('/api/events/demo');
-        $session = $this->postJson('/api/events/demo/sessions', ['consent_public_display' => false, 'consent_retention' => false]);
-        $id = $session->json('session_id');
-        $token = $session->json('session_token');
-        $this->withHeader('X-Session-Token', $token)->post('/api/sessions/'.$id.'/photo', ['photo' => UploadedFile::fake()->image('m.jpg')])->assertOk();
+        $session = $this->postJson('/api/events/demo/sessions', ['consent_age' => true, 'consent_privacy' => true, 'consent_public_display' => false, 'consent_retention' => false]);
+        $id = (string) Str::uuid();
 
-        return $this->withHeader('X-Session-Token', $token)
-            ->withHeader('Idempotency-Key', 'job-key-'.Str::random(10))
-            ->postJson('/api/sessions/'.$id.'/print')
-            ->assertOk()
-            ->json('job_id');
+        DB::table('print_jobs')->insert([
+            'id' => $id,
+            'event_id' => DB::table('events')->where('event_code', 'demo')->value('id'),
+            'guest_id' => $session->json('session_id'),
+            'idempotency_key' => 'job-key-'.Str::random(10),
+            'status' => 'queued',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $id;
     }
 }

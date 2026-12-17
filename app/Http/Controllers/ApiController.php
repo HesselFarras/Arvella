@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Event;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -215,15 +214,75 @@ class ApiController extends Controller
         return response()->json(['reported' => true], 201);
     }
 
+    public function blockDuo(Request $request, string $token): JsonResponse
+    {
+        $data = $request->validate([
+            'role' => ['required', 'in:host,guest'],
+            'host_key' => ['nullable', 'string'],
+            'guest_key' => ['nullable', 'string'],
+        ]);
+
+        $room = DB::table('duo_rooms')->where('token', $token)->where('expires_at', '>', now())->firstOrFail();
+        $this->authorizeDuoParticipant($room, $data);
+
+        abort_unless($room->host_session_id && $room->guest_session_id, 409, 'Room ini tidak memiliki pasangan Radar terverifikasi; blokir persisten tidak dapat dicatat.');
+
+        $eventIds = DB::table('guest_sessions')->whereIn('id', [$room->host_session_id, $room->guest_session_id])->pluck('event_id')->unique();
+        abort_unless($eventIds->count() === 1, 409, 'Peserta room tidak berada pada event yang sama.');
+
+        $a = min($room->host_session_id, $room->guest_session_id);
+        $b = max($room->host_session_id, $room->guest_session_id);
+        $blockedBy = $data['role'] === 'host' ? $room->host_session_id : $room->guest_session_id;
+        $eventId = $eventIds->first();
+
+        DB::transaction(function () use ($room, $a, $b, $blockedBy, $eventId): void {
+            DB::table('event_guest_blocks')->insertOrIgnore([
+                'event_id' => $eventId,
+                'guest_a' => $a,
+                'guest_b' => $b,
+                'blocked_by' => $blockedBy,
+                'room_id' => $room->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            DB::table('duo_rooms')->where('id', $room->id)->delete();
+        });
+
+        return response()->json(['blocked' => true, 'room_closed' => true]);
+    }
+
     public function leaveDuo(Request $request, string $token): JsonResponse
     {
-        $data = $request->validate(['host_key' => ['required', 'string']]);
+        $data = $request->validate([
+            'role' => ['nullable', 'in:host,guest'],
+            'host_key' => ['nullable', 'string'],
+            'guest_key' => ['nullable', 'string'],
+        ]);
         $room = DB::table('duo_rooms')->where('token', $token)->firstOrFail();
-        abort_unless(hash_equals($room->host_key_hash, hash('sha256', $data['host_key'])), 403, 'Host key tidak valid.');
+        $data['role'] ??= ($data['host_key'] ?? null) ? 'host' : 'guest';
+        $this->authorizeDuoParticipant($room, $data);
 
         DB::table('duo_rooms')->where('id', $room->id)->delete();
 
         return response()->json(['left' => true]);
+    }
+
+    /**
+     * @param  object{host_key_hash: string, guest_key_hash: ?string}  $room
+     * @param  array{role: string, host_key?: ?string, guest_key?: ?string}  $data
+     */
+    private function authorizeDuoParticipant(object $room, array $data): void
+    {
+        if ($data['role'] === 'host') {
+            $key = $data['host_key'] ?? null;
+            abort_unless($key && hash_equals($room->host_key_hash, hash('sha256', $key)), 403, 'Host key tidak valid.');
+
+            return;
+        }
+
+        $key = $data['guest_key'] ?? null;
+        abort_unless($key && $room->guest_key_hash && hash_equals($room->guest_key_hash, hash('sha256', $key)), 403, 'Guest key tidak valid.');
     }
 
     public function defaultEvent(): JsonResponse
@@ -242,9 +301,10 @@ class ApiController extends Controller
         return response()->json($this->publicEvent($event));
     }
 
-    public function frame(string $id)
+    public function frame(string $eventCode, string $id)
     {
-        $frame = DB::table('event_frames')->where('id', $id)->where('is_active', true)->firstOrFail();
+        $event = DB::table('events')->whereRaw('lower(event_code) = ?', [mb_strtolower($eventCode)])->firstOrFail();
+        $frame = DB::table('event_frames')->where('event_id', $event->id)->where('id', $id)->where('is_active', true)->firstOrFail();
         $disk = $this->disk();
         abort_unless(Storage::disk($disk)->exists($frame->storage_path), 404, 'Frame tidak ditemukan.');
 
@@ -304,7 +364,11 @@ class ApiController extends Controller
                 'live_match_enabled', 'print_limit_per_guest', 'enable_single', 'enable_invite', 'enable_radar',
             ]),
             'tags' => DB::table('interest_tags')->where('event_id', $event->id)->orderBy('tag_name')->get(['id', 'tag_name']),
-            'frames' => DB::table('event_frames')->where('event_id', $event->id)->where('is_active', true)->get(['id', 'name', 'sponsor_name']),
+            'frames' => DB::table('event_frames')->where('event_id', $event->id)->where('is_active', true)->get(['id', 'name', 'sponsor_name'])->map(function (object $frame) use ($event): object {
+                $frame->image_url = url('/api/events/'.$event->event_code.'/frames/'.$frame->id.'/image');
+
+                return $frame;
+            }),
             'sponsor_logo_url' => $event->sponsor_logo_path ? url('/api/events/'.$event->event_code.'/sponsor-logo') : null,
         ];
     }
@@ -314,6 +378,8 @@ class ApiController extends Controller
         $data = $request->validate([
             'mode' => ['nullable', 'in:single,invite,radar_match'],
             'display_name' => ['nullable', 'string', 'max:40'],
+            'consent_age' => ['required', 'accepted'],
+            'consent_privacy' => ['required', 'accepted'],
         ]);
 
         $normalized = mb_strtolower($code);
@@ -383,53 +449,14 @@ class ApiController extends Controller
 
     public function photo(Request $request, string $id): JsonResponse
     {
-        $guest = $this->sessionOwner($request, $id);
-        $request->validate(['photo' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120']]);
-        abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Sesi sudah kedaluwarsa.');
-        abort_if($guest->photo_attempts >= 5, 429, 'Batas upload foto sesi tercapai.');
+        $this->sessionOwner($request, $id);
 
-        $file = $request->file('photo');
-        $hash = hash_file('sha256', $file->getRealPath());
-        $disk = $this->disk();
-        $path = $file->storeAs('photos', $id.'-'.$hash.'.'.$file->extension(), $disk);
-
-        if ($guest->photo_url && $guest->photo_url !== $path) {
-            Storage::disk($disk)->delete($guest->photo_url);
-        }
-
-        $frameId = $request->header('X-Frame-Id');
-        if ($frameId) {
-            $frame = DB::table('event_frames')
-                ->where('id', $frameId)
-                ->where('event_id', $guest->event_id)
-                ->where('is_active', true)
-                ->first();
-            abort_unless($frame, 422, 'Frame tidak valid.');
-            DB::table('event_frames')->where('id', $frame->id)->increment('usage_count');
-        }
-
-        DB::table('guest_sessions')->where('id', $id)->update([
-            'photo_url' => $path,
-            'frame_id' => $frameId,
-            'photo_attempts' => $guest->photo_attempts + 1,
-            'photo_uploaded_at' => now(),
-            'photo_sha256' => $hash,
-            'updated_at' => now(),
-        ]);
-
-        return response()->json([
-            'photo_url' => URL::temporarySignedRoute('sessions.photo', now()->addMinutes(30), ['sessionId' => $id]),
-        ]);
+        abort(410, 'Upload foto dinonaktifkan. Foto diproses lokal di perangkat.');
     }
 
-    public function showPhoto(string $id)
+    public function showPhoto(string $id): JsonResponse
     {
-        $guest = DB::table('guest_sessions')->where('id', $id)->firstOrFail();
-        abort_if($guest->expires_at && now()->greaterThan($guest->expires_at), 410, 'Foto sudah kedaluwarsa.');
-        $disk = $this->disk();
-        abort_unless($guest->photo_url && Storage::disk($disk)->exists($guest->photo_url), 404, 'Foto tidak ditemukan.');
-
-        return Storage::disk($disk)->response($guest->photo_url, null, ['Cache-Control' => 'private, max-age=300']);
+        abort(410, 'Penyimpanan dan penyajian foto dinonaktifkan.');
     }
 
     public function destroySession(Request $request, string $id): JsonResponse
@@ -479,6 +506,12 @@ class ApiController extends Controller
             ->where('consent_public_display', true)
             ->where('created_at', '>=', $cutoff)
             ->where('expires_at', '>=', now())
+            ->whereNotIn('id', function ($query) use ($guest): void {
+                $query->selectRaw('CASE WHEN guest_a = ? THEN guest_b ELSE guest_a END', [$guest->id])
+                    ->from('event_guest_blocks')
+                    ->where('event_id', $guest->event_id)
+                    ->where(fn ($pair) => $pair->where('guest_a', $guest->id)->orWhere('guest_b', $guest->id));
+            })
             ->get();
 
         $results = [];
@@ -534,15 +567,18 @@ class ApiController extends Controller
             ->where('expires_at', '<', now())
             ->update(['status' => 'expired', 'responded_at' => now(), 'updated_at' => now()]);
 
-        $blocked = (array) $request->input('blocked_ids', []);
-
         $candidates = DB::table('guest_sessions')
             ->where('event_id', $guest->event_id)
             ->where('id', '!=', $guest->id)
             ->where('consent_public_display', true)
             ->where('created_at', '>=', $cutoff)
             ->where('expires_at', '>=', now())
-            ->whereNotIn('id', $blocked)
+            ->whereNotIn('id', function ($query) use ($guest): void {
+                $query->selectRaw('CASE WHEN guest_a = ? THEN guest_b ELSE guest_a END', [$guest->id])
+                    ->from('event_guest_blocks')
+                    ->where('event_id', $guest->event_id)
+                    ->where(fn ($pair) => $pair->where('guest_a', $guest->id)->orWhere('guest_b', $guest->id));
+            })
             ->get(['id', 'display_name', 'created_at']);
 
         $results = [];
@@ -586,6 +622,14 @@ class ApiController extends Controller
             ->first();
 
         abort_unless($target, 404, 'Kandidat tidak ditemukan atau tidak tersedia.');
+
+        $pairA = min($guest->id, $target->id);
+        $pairB = max($guest->id, $target->id);
+        abort_if(
+            DB::table('event_guest_blocks')->where('event_id', $guest->event_id)->where('guest_a', $pairA)->where('guest_b', $pairB)->exists(),
+            409,
+            'Pasangan ini diblokir untuk event ini.'
+        );
 
         DB::table('match_requests')
             ->where('status', 'pending')
@@ -737,6 +781,14 @@ class ApiController extends Controller
         $baseUrl = rtrim((string) config('app.url') ?: $request->getSchemeAndHttpHost(), '/');
 
         DB::transaction(function () use ($req, $guest, $requester, $token, $hostKey): void {
+            $pairA = min($req->requester_id, $req->target_id);
+            $pairB = max($req->requester_id, $req->target_id);
+            abort_if(
+                DB::table('event_guest_blocks')->where('event_id', $guest->event_id)->where('guest_a', $pairA)->where('guest_b', $pairB)->exists(),
+                409,
+                'Pasangan ini diblokir untuk event ini.'
+            );
+
             DB::table('duo_rooms')->insert([
                 'id' => (string) Str::uuid(),
                 'token' => $token,
@@ -744,6 +796,8 @@ class ApiController extends Controller
                 'host_name' => $guest->display_name ?: 'Host',
                 'guest_name' => $requester ? ($requester->display_name ?: 'Guest') : 'Guest',
                 'status' => 'open',
+                'host_session_id' => $guest->id,
+                'guest_session_id' => $requester?->id,
                 'expires_at' => now()->addHours(2),
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -823,59 +877,7 @@ class ApiController extends Controller
 
     public function print(Request $request, string $id): JsonResponse
     {
-        $guest = $this->sessionOwner($request, $id);
-        $event = DB::table('events')->find($guest->event_id);
-        $this->openSession($guest);
-        abort_if(! $guest->photo_url, 422, 'Ambil foto terlebih dahulu.');
-
-        $key = $request->header('Idempotency-Key');
-        abort_unless($key && preg_match('/^[A-Za-z0-9_-]{8,100}$/', $key), 422, 'Idempotency-Key wajib.');
-
-        if ($existing = DB::table('print_jobs')->where('idempotency_key', $key)->first()) {
-            abort_unless($existing->guest_id === $id, 409, 'Idempotency-Key sudah dipakai sesi lain.');
-
-            return response()->json([
-                'job_id' => $existing->id,
-                'status' => $existing->status,
-                'fallback' => ! $request->boolean('bluetooth_supported'),
-            ]);
-        }
-
-        $job = (string) Str::uuid();
-        try {
-            DB::transaction(function () use ($id, $event, $key, $job): void {
-                $used = DB::table('print_jobs')
-                    ->where('guest_id', $id)
-                    ->whereIn('status', ['queued', 'printing', 'done'])
-                    ->count();
-                abort_if($used >= $event->print_limit_per_guest, 422, 'Batas cetak sesi tercapai.');
-
-                DB::table('print_jobs')->insert([
-                    'id' => $job,
-                    'event_id' => $event->id,
-                    'guest_id' => $id,
-                    'idempotency_key' => $key,
-                    'status' => 'queued',
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            });
-        } catch (UniqueConstraintViolationException) {
-            $existing = DB::table('print_jobs')->where('idempotency_key', $key)->firstOrFail();
-            abort_unless($existing->guest_id === $id, 409, 'Idempotency-Key sudah dipakai sesi lain.');
-
-            return response()->json([
-                'job_id' => $existing->id,
-                'status' => $existing->status,
-                'fallback' => ! $request->boolean('bluetooth_supported'),
-            ]);
-        }
-
-        return response()->json([
-            'job_id' => $job,
-            'status' => 'queued',
-            'fallback' => ! $request->boolean('bluetooth_supported'),
-        ]);
+        abort(503, 'Cetak dan antrean printer sementara dinonaktifkan.');
     }
 
     public function createEvent(Request $request): JsonResponse

@@ -234,11 +234,27 @@ let lastShootAt = 0;
 
 const localPhotos = [];
 const remotePhotos = {};
+let lastCapturedFrameTime = -1;
 const uploads = [null, null, null, null];
 const decor = { frame: 'thin', tone: 'mono', finish: 'none' };
 
 const $ = (selector) => document.querySelector(selector);
 const panels = ['create-panel', 'invite-panel', 'live-panel', 'count-panel', 'upload-panel', 'result-panel', 'decor-panel'];
+
+const waitForFreshFrame = async (video) => {
+    const previousTime = video.currentTime;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+        await Promise.race([
+            new Promise((resolve) => video.requestVideoFrameCallback(resolve)),
+            new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+    } else {
+        const deadline = Date.now() + 1500;
+        while (video.currentTime === previousTime && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+    }
+};
 
 const show = (id) => {
     panels.forEach((panel) => $(`#${panel}`).classList.toggle('hidden', panel !== id));
@@ -363,6 +379,7 @@ const photoCount = () => {
     return { mine, theirs };
 };
 
+let teardownTimer = null;
 const renderFinal = () => {
     const { mine, theirs } = photoCount();
     if (mine !== 4 || theirs !== 4) return;
@@ -375,6 +392,15 @@ const renderFinal = () => {
             window.__duoStripRecorded = true;
             record('strip_completed');
         }
+        if (filled(localPhotos) === 4 && filled(remotePhotos) === 4) {
+            clearTimeout(teardownTimer);
+            status('Strip siap. Jepret ulang dalam 30 detik jika perlu; kamera lalu akan mati.');
+            teardownTimer = setTimeout(() => {
+                stopPolling();
+                window.ArvellaDuo?.disconnectDuo();
+                status('Empat foto selesai. Hasil tersimpan di perangkat ini.');
+            }, 30000);
+        }
     });
 };
 
@@ -383,6 +409,7 @@ const resetShoot = () => {
     counting = false;
     round = 0;
     localPhotos.length = 0;
+    lastCapturedFrameTime = -1;
     Object.keys(remotePhotos).forEach((key) => delete remotePhotos[key]);
     window.__duoStripRecorded = false;
     markPose();
@@ -394,10 +421,9 @@ const resetShoot = () => {
 const shoot = async (activeToken) => {
     if (activeToken !== shootToken) return;
     const video = $('#local');
-    if (!video.videoWidth) {
-        status('Kamera belum siap.');
-        return;
-    }
+    if (!video.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) throw new Error('Frame kamera belum siap.');
+    if (video.currentTime === lastCapturedFrameTime) await waitForFreshFrame(video);
+    if (video.currentTime === lastCapturedFrameTime) throw new Error('Kamera belum menghasilkan frame baru untuk ronde ini.');
     const scale = Math.min(1, 720 / video.videoWidth);
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(video.videoWidth * scale);
@@ -409,19 +435,16 @@ const shoot = async (activeToken) => {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     ctx.restore();
     const data = canvas.toDataURL('image/jpeg', 0.72);
+    if (!data) throw new Error('Gagal mengambil foto dari kamera.');
 
-    try {
-        await window.ArvellaDuo.sendDuoPhoto(data, round);
-    } catch (error) {
-        status(error.message);
-        return;
-    }
-
+    const capturedRound = round;
+    await window.ArvellaDuo.sendDuoPhoto(data, capturedRound);
     if (activeToken !== shootToken) return;
-    localPhotos[round] = data;
+    localPhotos[capturedRound] = data;
     round += 1;
-    markPose();
+    lastCapturedFrameTime = video.currentTime;
     photoCount();
+    markPose();
     renderFinal();
 };
 
@@ -611,6 +634,7 @@ window.addEventListener('duo-photo', (event) => {
         const photo = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
         if (!photo || photo.type !== 'photo' || !Number.isInteger(photo.round) || photo.round < 0 || photo.round > 3) return;
         if (typeof photo.data !== 'string' || !photo.data.startsWith('data:image/')) return;
+        if (remotePhotos[photo.round]) return;
         remotePhotos[photo.round] = photo.data;
         photoCount();
         renderFinal();
@@ -697,24 +721,29 @@ $('#cancel-count').onclick = () => {
     edition('DUO / LIVE');
 };
 $('#retry').onclick = () => window.location.reload();
-$('#retake').onclick = () => resetShoot();
+$('#retake').onclick = () => {
+    clearTimeout(teardownTimer);
+    resetShoot();
+};
 
 const askLeave = () => $('#leave-dialog').showModal();
 const doLeave = async () => {
     stopPolling();
     window.ArvellaDuo?.disconnectDuo();
-    if (role !== 'host' || !token) {
-        location.href = '/';
-        return;
-    }
+    if (!token) { location.href = '/'; return; }
     try {
-        await fetch(`/api/duo/${token}`, {
+        const response = await fetch(`/api/duo/${token}`, {
             method: 'DELETE',
-            headers: {
-                Accept: 'application/json',
-                'X-Duo-Host-Key': sessionStorage.getItem(`arvella_duo_host_key_${token}`) || '',
-            },
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+                role,
+                host_key: role === 'host' ? sessionStorage.getItem(`arvella_duo_host_key_${token}`) || '' : undefined,
+                guest_key: role === 'guest' ? sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || '' : undefined,
+            }),
         });
+        if (!response.ok) throw new Error('Sesi lokal sudah diputus, tetapi server gagal menutup room.');
+    } catch (error) {
+        status(error.message || 'Sesi lokal sudah diputus, tetapi request keluar gagal.');
     } finally {
         location.href = '/';
     }
@@ -740,7 +769,27 @@ const sendReport = async (reason) => {
 };
 
 $('#report').onclick = $('#report-count').onclick = askReport;
-$('#block-yes').onclick = () => doLeave();
+$('#block-yes').onclick = async () => {
+    stopPolling();
+    window.ArvellaDuo?.disconnectDuo();
+    try {
+        const response = await fetch(`/api/duo/${token}/block`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+                role,
+                host_key: role === 'host' ? sessionStorage.getItem(`arvella_duo_host_key_${token}`) || '' : undefined,
+                guest_key: role === 'guest' ? sessionStorage.getItem(`arvella_duo_guest_key_${token}`) || '' : undefined,
+            }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.message || 'Blokir gagal dicatat; sesi lokal sudah diputus.');
+    } catch (error) {
+        status(error.message || 'Blokir gagal dicatat; sesi lokal sudah diputus.');
+    } finally {
+        location.href = '/';
+    }
+};
 $('#report-yes').onclick = () => sendReport('other');
 $('#report-no').onclick = () => $('#report-dialog').close();
 
